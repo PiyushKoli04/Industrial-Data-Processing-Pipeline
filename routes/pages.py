@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
+from pathlib import Path
 
-from flask import Blueprint, abort, current_app, render_template
+from flask import Blueprint, abort, current_app, render_template, url_for
 
 from db import get_day_counts, get_job, get_stats, list_jobs, list_templates
 from services.formatting import confidence_label, format_created, status_meta
+from services.ocr import find_tesseract
+from services.storage import UnsafePathError, safe_join
 
 bp = Blueprint("pages", __name__)
 
@@ -50,16 +53,102 @@ def home():
     )
 
 
+def _job_artifacts(job: dict) -> tuple[dict | None, list[dict]]:
+    """Load the versioned result plus UI-only page metadata."""
+    data_dir = Path(current_app.config["DATA_DIR"])
+    result = None
+    result_path = job.get("result_path")
+    if result_path:
+        try:
+            path = safe_join(data_dir, result_path)
+            if path.is_file():
+                result = json.loads(path.read_text(encoding="utf-8"))
+        except (UnsafePathError, OSError, ValueError):
+            result = None
+
+    meta_pages: dict[int, dict] = {}
+    try:
+        meta_path = safe_join(data_dir, "results", f"{job['id']}.meta.json")
+        if meta_path.is_file():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta_pages = {
+                int(item["page"]): item
+                for item in meta.get("pages", [])
+                if "page" in item
+            }
+    except (UnsafePathError, OSError, ValueError, TypeError):
+        meta_pages = {}
+
+    if result is None:
+        return None, []
+
+    pages: list[dict] = []
+    for raw_page in result.get("pages", []):
+        try:
+            number = int(raw_page.get("page_number", 0))
+        except (TypeError, ValueError):
+            continue
+        if number < 1:
+            continue
+
+        page_meta = meta_pages.get(number, {})
+        words = raw_page.get("words") or []
+        confidence = page_meta.get("confidence")
+        if confidence is None and words:
+            confidence = sum(
+                float(word.get("confidence", 0.0)) for word in words
+            ) / len(words)
+        if confidence is None:
+            confidence = 0.0
+
+        engine = page_meta.get("engine", "tesseract")
+        psm = page_meta.get("psm")
+        if engine == "embedded":
+            engine_label = "Embedded PDF text"
+        else:
+            engine_label = "Tesseract OCR"
+            if psm:
+                engine_label += f" · PSM {psm}"
+
+        pages.append(
+            {
+                "number": number,
+                "width": raw_page.get("width", 0),
+                "height": raw_page.get("height", 0),
+                "text": raw_page.get("text", ""),
+                "word_count": len(words),
+                "confidence": round(float(confidence), 5),
+                "confidence_label": confidence_label(confidence),
+                "engine": engine,
+                "engine_label": engine_label,
+                "skew_angle": page_meta.get("skew_angle", 0.0),
+                "image_url": url_for(
+                    "api.job_page", job_id=job["id"], page_number=number
+                ),
+                "thumb_url": url_for(
+                    "api.job_page",
+                    job_id=job["id"],
+                    page_number=number,
+                    thumb=1,
+                ),
+            }
+        )
+
+    return result, pages
+
+
 @bp.get("/jobs/<job_id>")
 def job_detail(job_id: str):
     job = get_job(job_id)
     if job is None:
         abort(404)
 
+    result, page_items = _job_artifacts(job)
+
     message = {
-        "queued": "This document is waiting in the queue. The ingestion and OCR pipeline arrives in Phase 1.",
-        "processing": "OCR progress, page thumbnails and extracted text arrive in Phase 1.",
-        "review": "The editable review grid and schema editor arrive in Phase 2.",
+        "queued": "This document is waiting for the local worker. This page updates automatically.",
+        "processing": "The local worker is reading pages and extracting text. This page updates automatically.",
+        "review": "Text extraction is complete. Field review and Excel export arrive in Phase 2.",
         "exported": "The workbook download and validation summary arrive in Phase 2.",
         "failed": job.get("error") or "This document could not be processed.",
         "expired": "Source files were removed after the retention period.",
@@ -72,6 +161,8 @@ def job_detail(job_id: str):
         created_label=format_created(job["created_at"]),
         confidence_label=confidence_label(job["confidence"]),
         message=message,
+        result=result,
+        pages=page_items,
     )
 
 
@@ -112,14 +203,18 @@ def stats():
 
 @bp.get("/settings")
 def settings():
+    tesseract = find_tesseract(current_app.config.get("TESSERACT_CMD") or "")
     return render_template(
         "settings.html",
         settings={
             "mode": "Offline",
-            "ocr_engine": "Tesseract (English)",
+            "ocr_engine": "Tesseract" if tesseract else "Tesseract not found",
+            "ocr_path": str(tesseract) if tesseract else "Set TESSERACT_CMD",
+            "ocr_language": current_app.config["OCR_LANGUAGE"],
             "ocr_dpi": current_app.config["OCR_DPI"],
             "retention_hours": current_app.config["RETENTION_HOURS"],
             "max_upload_mb": current_app.config["MAX_UPLOAD_MB"],
+            "max_pages": current_app.config["MAX_PAGES"],
             "low_confidence_threshold": current_app.config["LOW_CONFIDENCE_THRESHOLD"],
             "data_dir": current_app.config["DATA_DIR"],
             "version": current_app.config["APP_VERSION"],

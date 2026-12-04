@@ -23,21 +23,26 @@
   </header>
 
   <div class="home-top">
-    <section class="card upload-card" aria-labelledby="upload-title">
+    <section class="card upload-card" data-max-mb="{{ max_upload_mb }}" aria-labelledby="upload-title">
       <div class="upload-card__content">
         <span class="label-pill">New document</span>
         <h2 id="upload-title">Paper in.<br>Spreadsheet out.</h2>
-        <p>Drop PDF, JPG or PNG files. You review every field before anything is exported.</p>
+        <p>Drop PDF, JPG, PNG, TIF or TIFF files. Each file becomes its own job. You review every field before anything is exported.</p>
         <div class="upload-card__actions">
           <button class="btn btn--dark" id="choose-files" type="button">
             <svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>
             Choose files
           </button>
+          <button class="btn btn--light" id="start-upload" type="button" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            <span id="upload-count">Upload</span>
+          </button>
+          <button class="btn btn--plain" id="clear-files" type="button" hidden>Clear</button>
           <span class="upload-hint">or drag and drop</span>
         </div>
         <input id="file-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff" multiple hidden>
         <ul class="file-selection" id="file-selection" aria-live="polite"></ul>
-        <p class="upload-card__note" id="upload-note">Preview only — upload processing starts in Phase 1.</p>
+        <p class="upload-card__note" id="upload-note" aria-live="polite">PDF, JPG, PNG, TIF or TIFF · up to {{ max_upload_mb }} MB total per upload · processed locally.</p>
       </div>
       <div class="upload-card__art" aria-hidden="true">
         <svg class="hero-art" viewBox="0 0 320 280" fill="none">
@@ -153,7 +158,7 @@
         <svg class="icon"><use href="#i-file"></use></svg>
       </span>
       <h3 id="documents-empty-title">No documents yet</h3>
-      <p id="documents-empty-copy">New documents will appear here once upload processing is connected.</p>
+      <p id="documents-empty-copy">Upload a PDF or image to start extracting text locally.</p>
       <button class="btn btn--dark" type="button" data-clear-filters hidden>Show all documents</button>
     </div>
 

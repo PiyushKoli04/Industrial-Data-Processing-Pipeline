@@ -2,7 +2,7 @@
 {% block title %}{{ job.file_name }} · {{ app_name }}{% endblock %}
 
 {% block content %}
-<div class="page">
+<div class="page job-page" data-job-page data-job-id="{{ job.id }}" data-job-status="{{ job.status }}" data-job-progress="{{ job.progress }}">
   <a class="back-link" href="{{ url_for('pages.home') }}">
     <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
     Back to documents
@@ -12,7 +12,10 @@
     <div>
       <p class="eyebrow">Document workspace</p>
       <h1 class="detail-title">{{ job.file_name }}</h1>
-      <p class="page-intro">Uploaded {{ created_label }} · {{ job.pages }} page{% if job.pages != 1 %}s{% endif %} · {{ confidence_label }}</p>
+      <p class="page-intro">
+        Uploaded {{ created_label }} · {{ job.pages }} page{% if job.pages != 1 %}s{% endif %}
+        {% if job.confidence is not none %}· {{ confidence_label }}{% endif %}
+      </p>
     </div>
     <div class="detail-header__badges">
       <span class="status-chip status-chip--{{ meta.tone }} status-chip--large">
@@ -25,66 +28,207 @@
     </div>
   </header>
 
-  <div class="detail-grid">
-    <section class="panel document-preview" aria-labelledby="preview-title">
-      <div class="section-head">
-        <div>
-          <p class="eyebrow">Source preview</p>
-          <h2 id="preview-title">Page 1</h2>
+  {% if job.status in ('queued', 'processing') %}
+    <section class="processing-panel" aria-live="polite" aria-labelledby="job-progress-title">
+      <div class="processing-panel__top">
+        <span class="processing-orbit" aria-hidden="true">
+          <svg class="icon icon--spin"><use href="#i-loader"></use></svg>
+        </span>
+        <div class="processing-copy">
+          <p class="eyebrow">Local pipeline</p>
+          <h2 id="job-progress-title">{% if job.status == 'queued' %}Waiting for the worker{% else %}Reading your document{% endif %}</h2>
+          <p id="job-progress-copy">{{ message }}</p>
         </div>
-        <span class="section-meta">Preview</span>
+        <div class="processing-percent" aria-hidden="true">
+          <strong id="job-percent">{{ job.progress }}</strong><span>%</span>
+        </div>
       </div>
-      <div class="page-canvas" aria-label="Placeholder page preview">
-        <div class="page-sheet">
-          <span class="page-sheet__bar page-sheet__bar--title"></span>
-          <span class="page-sheet__bar page-sheet__bar--short"></span>
-          <div class="page-sheet__table">
-            <span></span><span></span><span></span><span></span>
-            <span></span><span></span><span></span><span></span>
-            <span></span><span></span><span></span><span></span>
+      <progress class="progress progress--large" id="job-progress" value="{{ job.progress }}" max="100">{{ job.progress }}%</progress>
+      <div class="processing-meta">
+        <span id="job-stage">{% if job.status == 'queued' %}Queued{% else %}Validating the document{% endif %}</span>
+        <span id="job-pages">{% if job.pages %}{{ job.pages }} page{% if job.pages != 1 %}s{% endif %}{% else %}Preparing pages{% endif %}</span>
+      </div>
+      <ol class="pipeline-steps" aria-label="Processing stages">
+        <li class="is-done"><span>1</span> Upload received</li>
+        <li class="is-active"><span>2</span> Pages &amp; OCR</li>
+        <li><span>3</span> Text result</li>
+      </ol>
+    </section>
+  {% elif job.status == 'failed' %}
+    <div class="error-panel" role="alert">
+      <span class="error-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-alert"></use></svg></span>
+      <div>
+        <h3>Processing stopped</h3>
+        <p>{{ job.error or message }}</p>
+      </div>
+      <a class="btn btn--light" href="{{ url_for('pages.home') }}">Try another file</a>
+    </div>
+  {% endif %}
+
+  {% if pages %}
+    <div class="job-workspace">
+      <section class="panel page-viewer" aria-labelledby="preview-title">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">Source pages</p>
+            <h2 id="preview-title">Page preview</h2>
           </div>
-          <span class="page-sheet__bar"></span>
-          <span class="page-sheet__bar page-sheet__bar--short"></span>
+          <span class="section-meta">{{ pages|length }} page{% if pages|length != 1 %}s{% endif %}</span>
         </div>
-      </div>
-      <p class="muted centered">Page images and OCR overlays arrive in Phase 1.</p>
-    </section>
 
-    <section class="panel detail-side" aria-labelledby="next-title">
+        <div class="page-stage" id="page-stage">
+          {% for page in pages %}
+            <figure class="page-frame{% if loop.first %} is-active{% endif %}" data-page-panel="{{ page.number }}">
+              <img
+                src="{{ page.image_url }}"
+                alt="Rendered page {{ page.number }} of {{ job.file_name }}"
+                width="{{ page.width }}"
+                height="{{ page.height }}"
+                loading="{% if loop.first %}eager{% else %}lazy{% endif %}"
+                decoding="async"
+              >
+            </figure>
+          {% endfor %}
+        </div>
+
+        {% if pages|length > 1 %}
+          <div class="page-strip" role="group" aria-label="Choose a page preview">
+            {% for page in pages %}
+              <button
+                class="page-thumb{% if loop.first %} is-active{% endif %}"
+                type="button"
+                data-page-select="{{ page.number }}"
+                aria-pressed="{% if loop.first %}true{% else %}false{% endif %}"
+                aria-label="Show page {{ page.number }}"
+              >
+                <img src="{{ page.thumb_url }}" alt="" loading="lazy" decoding="async">
+                <span>Page {{ page.number }}</span>
+              </button>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </section>
+
+      <aside class="detail-side">
+        <section class="panel" aria-labelledby="summary-title">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">Extraction summary</p>
+              <h2 id="summary-title">{{ pages|length }} page{% if pages|length != 1 %}s{% endif %}</h2>
+            </div>
+          </div>
+          <dl class="info-list info-list--summary">
+            <div><dt>Words found</dt><dd>{{ pages|map(attribute='word_count')|sum }}</dd></div>
+            <div><dt>Overall score</dt><dd>{{ confidence_label }}</dd></div>
+            <div><dt>Text sources</dt><dd>{{ pages|selectattr('engine', 'equalto', 'embedded')|list|length }} embedded · {{ pages|rejectattr('engine', 'equalto', 'embedded')|list|length }} OCR</dd></div>
+            <div><dt>Status</dt><dd>{{ meta.label }}</dd></div>
+          </dl>
+          <div class="phase-note phase-note--lilac">
+            <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span>
+            <p>Text extraction is complete. Field extraction, the review grid and Excel export arrive in Phase 2.</p>
+          </div>
+          <a class="btn btn--light" href="{{ url_for('pages.home') }}">
+            <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
+            Back to documents
+          </a>
+        </section>
+
+        <section class="panel" aria-labelledby="source-title">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">Source file</p>
+              <h2 id="source-title">Details</h2>
+            </div>
+          </div>
+          <dl class="info-list">
+            <div><dt>File type</dt><dd>{{ job.file_ext|upper }}</dd></div>
+            <div><dt>Uploaded</dt><dd>{{ created_label }}</dd></div>
+            <div><dt>Pipeline</dt><dd>Local · offline</dd></div>
+            <div><dt>Result contract</dt><dd>DocumentResult v{{ result.contract_version if result else '1.0' }}</dd></div>
+          </dl>
+        </section>
+      </aside>
+    </div>
+
+    <section class="panel text-panel" id="extracted-text" aria-labelledby="text-title">
       <div class="section-head">
         <div>
-          <p class="eyebrow">Current step</p>
-          <h2 id="next-title">What happens next</h2>
+          <p class="eyebrow">Text output</p>
+          <h2 id="text-title">Extracted text</h2>
         </div>
+        {% if pages|length > 1 %}
+          <div class="text-tabs" role="group" aria-label="Choose a text page">
+            {% for page in pages %}
+              <button
+                class="text-tab{% if loop.first %} is-active{% endif %}"
+                type="button"
+                data-text-select="{{ page.number }}"
+                aria-pressed="{% if loop.first %}true{% else %}false{% endif %}"
+              >Page {{ page.number }}</button>
+            {% endfor %}
+          </div>
+        {% endif %}
       </div>
-      <div class="phase-note phase-note--{{ meta.tone }}">
-        <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-{{ meta.icon }}"></use></svg></span>
-        <p>{{ message }}</p>
-      </div>
 
-      {% if job.status == 'processing' %}
-        <div class="progress-block">
-          <div class="progress-block__label"><span>Processing</span><strong>{{ job.progress }}%</strong></div>
-          <progress class="progress progress--large" value="{{ job.progress }}" max="100">{{ job.progress }}%</progress>
-        </div>
-      {% endif %}
-
-      {% if job.error %}
-        <div class="error-panel error-panel--compact" role="alert">
-          <span class="error-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-alert"></use></svg></span>
-          <div><h3>Recorded error</h3><p>{{ job.error }}</p></div>
-        </div>
-      {% endif %}
-
-      <dl class="info-list">
-        <div><dt>File type</dt><dd>{{ job.file_ext|upper }}</dd></div>
-        <div><dt>Pages</dt><dd>{{ job.pages }}</dd></div>
-        <div><dt>Confidence</dt><dd>{{ confidence_label }}</dd></div>
-        <div><dt>Uploaded</dt><dd>{{ created_label }}</dd></div>
-      </dl>
-
-      <a class="btn btn--light" href="{{ url_for('pages.home') }}">Return home</a>
+      {% for page in pages %}
+        <article class="text-page{% if loop.first %} is-active{% endif %}" data-text-panel="{{ page.number }}">
+          <header class="text-page__head">
+            <div>
+              <p class="eyebrow">Page {{ page.number }}</p>
+              <h3>{{ page.engine_label }}</h3>
+            </div>
+            <span class="status-chip status-chip--{{ 'mint' if page.confidence >= 0.9 else ('orange' if page.confidence >= 0.6 else 'rose') }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>
+              {{ page.confidence_label }}
+            </span>
+          </header>
+          <pre class="ocr-text">{{ page.text if page.text else 'No text was found on this page.' }}</pre>
+          {% if page.skew_angle %}
+            <p class="text-page__note">Deskewed by {{ page.skew_angle }}° before OCR.</p>
+          {% endif %}
+        </article>
+      {% endfor %}
     </section>
-  </div>
+  {% elif job.status in ('review', 'exported') %}
+    <div class="job-workspace job-workspace--empty">
+      <section class="panel">
+        <div class="empty-panel empty-panel--flush">
+          <span class="empty-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
+          <h3>{% if job.is_sample %}Sample document{% else %}No extracted text stored{% endif %}</h3>
+          <p>
+            {% if job.is_sample %}
+              This is synthetic demo data. Upload a real document to see live page previews and OCR text.
+            {% else %}
+              The result file for this job is not available. It may have been removed by retention cleanup.
+            {% endif %}
+          </p>
+          <a class="btn btn--dark" href="{{ url_for('pages.home') }}">Upload a document</a>
+        </div>
+      </section>
+      <aside class="detail-side">
+        <div class="phase-note phase-note--{{ meta.tone }}">
+          <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-{{ meta.icon }}"></use></svg></span>
+          <p>{{ message }}</p>
+        </div>
+        <dl class="info-list info-list--plain">
+          <div><dt>File type</dt><dd>{{ job.file_ext|upper }}</dd></div>
+          <div><dt>Pages</dt><dd>{{ job.pages }}</dd></div>
+          <div><dt>Confidence</dt><dd>{{ confidence_label }}</dd></div>
+          <div><dt>Uploaded</dt><dd>{{ created_label }}</dd></div>
+        </dl>
+      </aside>
+    </div>
+  {% elif job.status not in ('queued', 'processing', 'failed') %}
+    <div class="empty-panel">
+      <span class="empty-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-archive"></use></svg></span>
+      <h3>No document preview</h3>
+      <p>{{ message }}</p>
+      <a class="btn btn--dark" href="{{ url_for('pages.home') }}">Back to documents</a>
+    </div>
+  {% endif %}
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/job.js') }}" defer></script>
 {% endblock %}

@@ -7,7 +7,7 @@
     <div>
       <p class="eyebrow">Local configuration</p>
       <h1>Settings</h1>
-      <p class="page-intro">A read-only view of this Phase 0 build. Editable settings arrive with the processing pipeline.</p>
+      <p class="page-intro">A read-only view of this Phase 1 build. Editable settings and schema templates arrive in later phases.</p>
     </div>
   </header>
 
@@ -27,7 +27,8 @@
       <p>Local printed-text OCR. Handwriting accuracy is not guaranteed and always needs review.</p>
       <dl class="info-list">
         <div><dt>Render DPI</dt><dd>{{ settings.ocr_dpi }}</dd></div>
-        <div><dt>Language</dt><dd>English</dd></div>
+        <div><dt>Language</dt><dd>{{ settings.ocr_language }}</dd></div>
+        <div><dt>Executable</dt><dd class="info-list__path">{{ settings.ocr_path }}</dd></div>
       </dl>
     </section>
 
@@ -38,6 +39,7 @@
       <dl class="info-list">
         <div><dt>Retention</dt><dd>{{ settings.retention_hours }} hours</dd></div>
         <div><dt>Upload limit</dt><dd>{{ settings.max_upload_mb }} MB</dd></div>
+        <div><dt>Page limit</dt><dd>{{ settings.max_pages }}</dd></div>
         <div><dt>Low-confidence flag</dt><dd>Below {{ (settings.low_confidence_threshold * 100)|round|int }}%</dd></div>
         <div><dt>Data folder</dt><dd class="info-list__path">{{ settings.data_dir }}</dd></div>
       </dl>

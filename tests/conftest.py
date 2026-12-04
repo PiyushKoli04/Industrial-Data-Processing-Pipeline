@@ -20,6 +20,8 @@ def app(tmp_path):
             "SECRET_KEY": "test-secret-key",
             "DATA_DIR": str(tmp_path / "data"),
             "MAX_UPLOAD_MB": 2,
+            "RUN_JOBS_SYNC": True,
+            "TESSERACT_CMD": "",
         }
     )
 

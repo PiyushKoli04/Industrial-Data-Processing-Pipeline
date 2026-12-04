@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     max_upload_mb: int = 50
     retention_hours: int = 24
     ocr_dpi: int = 300
+    ocr_language: str = "eng"
+    ocr_timeout: int = 120
+    max_pages: int = 100
     low_confidence_threshold: float = 0.75
     tesseract_cmd: str = ""
 

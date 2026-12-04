@@ -13,7 +13,7 @@ from routes import api_bp, pages_bp
 from services.formatting import confidence_label, format_created, status_meta
 from services.storage import ensure_data_dirs
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 
 
 def create_app(test_config: dict | None = None) -> Flask:
@@ -28,6 +28,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         MAX_UPLOAD_MB=settings.max_upload_mb,
         RETENTION_HOURS=settings.retention_hours,
         OCR_DPI=settings.ocr_dpi,
+        OCR_LANGUAGE=settings.ocr_language,
+        OCR_TIMEOUT=settings.ocr_timeout,
+        MAX_PAGES=settings.max_pages,
         LOW_CONFIDENCE_THRESHOLD=settings.low_confidence_threshold,
         TESSERACT_CMD=settings.tesseract_cmd,
     )
@@ -101,6 +104,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "app_name": app.config["APP_NAME"],
             "display_name": app.config["DISPLAY_NAME"],
             "app_version": app.config["APP_VERSION"],
+            "max_upload_mb": app.config["MAX_UPLOAD_MB"],
             "current_year": date.today().year,
         }
 
@@ -165,7 +169,12 @@ def create_app(test_config: dict | None = None) -> Flask:
 
 
 if __name__ == "__main__":
+    from services.runner import recover_jobs
+
     app = create_app()
+    # Only the server process may pick up and run interrupted jobs. Scripts that
+    # call create_app (setup checks, fixtures, tests) must never start a worker.
+    recover_jobs(app)
     app.run(
         host="127.0.0.1",
         port=int(os.environ.get("PORT", "5000")),

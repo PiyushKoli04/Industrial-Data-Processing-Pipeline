@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
   "use strict";
 
   const grid = document.getElementById("documents-grid");
@@ -22,6 +22,13 @@
   const fileSelection = document.getElementById("file-selection");
   const uploadNote = document.getElementById("upload-note");
   const uploadCard = document.querySelector(".upload-card");
+  const startUpload = document.getElementById("start-upload");
+  const uploadCount = document.getElementById("upload-count");
+  const clearFiles = document.getElementById("clear-files");
+  const maxMb = Number(uploadCard?.getAttribute("data-max-mb") || 50);
+  const maxBytes = maxMb * 1024 * 1024;
+  const MAX_FILES = 10;
+  let selectedFiles = [];
 
   const STATUS = {
     queued: { label: "Queued", tone: "lilac", icon: "clock" },
@@ -62,7 +69,7 @@
       return `<progress class="progress" value="${progress}" max="100">${progress}%</progress><span class="job-hint">${progress}%</span>`;
     }
     if (job.status === "review") {
-      return `<span class="job-hint">Check flagged fields</span>${icon("arrow-right")}`;
+      return `<span class="job-hint">View text</span>${icon("arrow-right")}`;
     }
     if (job.status === "exported") {
       return `<span class="job-hint">Workbook ready</span>${icon("download")}`;
@@ -125,7 +132,7 @@
         emptyCopy.textContent = "Choose another day or show all documents.";
       } else {
         emptyTitle.textContent = "No documents yet";
-        emptyCopy.textContent = "New documents will appear here once upload processing is connected.";
+        emptyCopy.textContent = "Upload a PDF or image to start extracting text locally.";
       }
     }
   }
@@ -227,19 +234,15 @@
 
   if (retry) retry.addEventListener("click", refreshJobs);
 
-  function showSelectedFiles(files) {
-    const allowed = new Set(["pdf", "jpg", "jpeg", "png", "tif", "tiff"]);
-    const accepted = [];
-    const rejected = [];
+  function formatBytes(bytes) {
+    if (!bytes) return "0 KB";
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
 
-    Array.from(files).forEach((file) => {
-      const extension = (file.name.split(".").pop() || "").toLowerCase();
-      if (allowed.has(extension)) accepted.push(file);
-      else rejected.push(file);
-    });
-
+  function renderSelectedFiles() {
     fileSelection.replaceChildren();
-    accepted.forEach((file) => {
+    selectedFiles.forEach((file) => {
       const item = document.createElement("li");
       const label = document.createElement("span");
       label.textContent = `${file.name} · ${formatBytes(file.size)}`;
@@ -248,27 +251,135 @@
       fileSelection.appendChild(item);
     });
 
-    if (accepted.length) {
-      uploadNote.textContent = `${accepted.length} file${accepted.length === 1 ? "" : "s"} selected. Upload processing starts in Phase 1.`;
-    } else {
-      uploadNote.textContent = "Choose PDF, JPG, PNG, TIF or TIFF files.";
+    const count = selectedFiles.length;
+    if (startUpload) {
+      startUpload.hidden = count === 0;
+      startUpload.disabled = false;
     }
-
-    if (rejected.length) {
-      window.DocuSheet?.showToast("Some files were skipped. Use PDF, JPG, PNG, TIF or TIFF.", "error");
+    if (clearFiles) clearFiles.hidden = count === 0;
+    if (uploadCount) {
+      uploadCount.textContent = `Upload ${count} file${count === 1 ? "" : "s"}`;
     }
   }
 
-  function formatBytes(bytes) {
-    if (!bytes) return "0 KB";
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  function showSelectedFiles(files) {
+    const allowed = new Set(["pdf", "jpg", "jpeg", "png", "tif", "tiff"]);
+    const accepted = [];
+    const rejected = [];
+
+    Array.from(files).forEach((file) => {
+      const extension = (file.name.split(".").pop() || "").toLowerCase();
+      if (!allowed.has(extension)) {
+        rejected.push({ name: file.name, reason: "unsupported type" });
+        return;
+      }
+      if (file.size > maxBytes) {
+        rejected.push({ name: file.name, reason: `over ${maxMb} MB` });
+        return;
+      }
+      if (file.size === 0) {
+        rejected.push({ name: file.name, reason: "empty file" });
+        return;
+      }
+      if (accepted.length >= MAX_FILES) {
+        rejected.push({ name: file.name, reason: `limit is ${MAX_FILES} files` });
+        return;
+      }
+      accepted.push(file);
+    });
+
+    selectedFiles = accepted;
+    renderSelectedFiles();
+
+    if (accepted.length) {
+      let message = `${accepted.length} file${accepted.length === 1 ? "" : "s"} ready. Each file becomes its own job.`;
+      if (rejected.length) message += ` ${rejected.length} skipped.`;
+      uploadNote.textContent = message;
+    } else if (rejected.length) {
+      uploadNote.textContent = `No valid files selected. ${rejected[0].name} was skipped: ${rejected[0].reason}.`;
+    } else {
+      uploadNote.textContent = `PDF, JPG, PNG, TIF or TIFF · up to ${maxMb} MB total · processed locally.`;
+    }
+
+    if (rejected.length) {
+      const detail = rejected
+        .slice(0, 2)
+        .map((item) => `${item.name}: ${item.reason}`)
+        .join("; ");
+      window.DocuSheet?.showToast(`Some files were skipped. ${detail}`, "error");
+    }
+  }
+
+  function clearSelection() {
+    selectedFiles = [];
+    if (fileInput) fileInput.value = "";
+    renderSelectedFiles();
+    uploadNote.textContent = `PDF, JPG, PNG, TIF or TIFF · up to ${maxMb} MB total · processed locally.`;
+  }
+
+  async function uploadSelectedFiles() {
+    if (!selectedFiles.length) return;
+    if (startUpload) {
+      startUpload.disabled = true;
+      startUpload.innerHTML = '<svg class="icon icon--spin" aria-hidden="true"><use href="#i-loader"></use></svg><span>Uploading…</span>';
+    }
+    if (chooseButton) chooseButton.disabled = true;
+    uploadNote.textContent = `Uploading ${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"} and creating jobs…`;
+
+    const body = new FormData();
+    selectedFiles.forEach((file) => body.append("files", file, file.name));
+
+    try {
+      const response = await window.DocuSheet.apiFetch("/api/documents", {
+        method: "POST",
+        body
+      });
+      let data = {};
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = {};
+      }
+
+      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+      const errors = Array.isArray(data.errors) ? data.errors : [];
+      if (!response.ok || jobs.length === 0) {
+        const first = errors[0]?.error || data.error || "The files could not be queued.";
+        throw new Error(first);
+      }
+
+      window.DocuSheet.showToast(
+        `Queued ${jobs.length} document${jobs.length === 1 ? "" : "s"} for local processing.`
+      );
+      if (errors.length) {
+        window.DocuSheet.showToast(
+          `${errors.length} file${errors.length === 1 ? "" : "s"} could not be queued.`,
+          "error"
+        );
+      }
+      window.setTimeout(() => {
+        window.location.href = jobs[0].href;
+      }, 450);
+    } catch (error) {
+      uploadNote.textContent = error.message || "The upload failed. Try again.";
+      window.DocuSheet?.showToast(error.message || "The upload failed.", "error");
+      if (selectedFiles.length) {
+        if (startUpload) {
+          startUpload.disabled = false;
+          startUpload.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg><span>Upload ${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"}</span>`;
+        }
+      }
+      if (chooseButton) chooseButton.disabled = false;
+    }
   }
 
   if (chooseButton && fileInput) {
     chooseButton.addEventListener("click", () => fileInput.click());
     fileInput.addEventListener("change", () => showSelectedFiles(fileInput.files));
   }
+
+  if (startUpload) startUpload.addEventListener("click", uploadSelectedFiles);
+  if (clearFiles) clearFiles.addEventListener("click", clearSelection);
 
   if (uploadCard) {
     ["dragenter", "dragover"].forEach((eventName) => {

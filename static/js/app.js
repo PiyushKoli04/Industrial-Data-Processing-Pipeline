@@ -68,8 +68,8 @@
       const summary = document.createElement("p");
       summary.className = `health-summary health-summary--${data.status || "error"}`;
       const labels = {
-        ok: "All checks passed. The app is ready for this phase.",
-        attention: "Core checks passed. OCR still needs attention before Phase 1.",
+        ok: "All checks passed. Local document processing is ready.",
+        attention: "Core checks passed. OCR needs attention before scanned documents can be processed.",
         error: "One or more required checks failed."
       };
       summary.textContent = labels[data.status] || "Health check complete.";

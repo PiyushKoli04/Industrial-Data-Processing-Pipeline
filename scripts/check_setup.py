@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
-import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -26,6 +26,54 @@ def package_status(name: str) -> tuple[bool, str]:
     return found, "installed" if found else "missing"
 
 
+def find_ocr_binary() -> Path | None:
+    try:
+        from config import load_settings
+        from services.ocr import find_tesseract
+
+        return find_tesseract(load_settings().tesseract_cmd)
+    except Exception:
+        return None
+
+
+def ocr_report(binary: Path | None) -> tuple[bool, bool]:
+    """Print Tesseract version, path and language data status."""
+    if binary is None:
+        print("  [WARN] Tesseract not found. Set TESSERACT_CMD in .env.")
+        return False, False
+
+    print(f"  [OK  ] executable: {binary}")
+    try:
+        version = subprocess.run(
+            [str(binary), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        first_line = (version.stdout or version.stderr or "").splitlines()
+        print(f"  [OK  ] version: {first_line[0].strip() if first_line else 'unknown'}")
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"  [FAIL] could not run Tesseract: {exc}")
+        return False, False
+
+    try:
+        languages = subprocess.run(
+            [str(binary), "--list-langs"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        output = f"{languages.stdout}\n{languages.stderr}"
+        language_ok = "eng" in {part.strip() for part in output.splitlines()}
+        print(f"  [{'OK  ' if language_ok else 'MISS'}] language data: eng")
+        return True, language_ok
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"  [FAIL] could not list languages: {exc}")
+        return True, False
+
+
 def main() -> int:
     print("DocuSheet setup check")
     print("=" * 48)
@@ -47,16 +95,10 @@ def main() -> int:
         if not found and package in {"flask", "pydantic", "pydantic_settings"}:
             core_ok = False
 
-    print("\nOCR binary")
-    tesseract = shutil.which("tesseract")
-    common = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
-    tesseract_ok = bool(tesseract or common.exists())
-    if tesseract:
-        print(f"  [OK  ] tesseract at {tesseract}")
-    elif common.exists():
-        print(f"  [OK  ] tesseract at {common} (set TESSERACT_CMD)")
-    else:
-        print("  [WARN] Tesseract not found. Required before Phase 1 OCR.")
+    print("\nOCR engine")
+    binary = find_ocr_binary()
+    tesseract_runs, language_ok = ocr_report(binary)
+    tesseract_ok = tesseract_runs and language_ok
 
     print("\nApplication")
     try:
@@ -67,7 +109,7 @@ def main() -> int:
             from routes.api import health_snapshot
 
             snapshot = health_snapshot()
-        print(f"  [OK  ] app factory, database and storage")
+        print("  [OK  ] app factory, database and storage")
         print(f"  [INFO] overall status: {snapshot['status']}")
         for check in snapshot["checks"]:
             print(f"         {check['status']:<8} {check['label']}: {check['detail']}")
@@ -86,9 +128,9 @@ def main() -> int:
     if not core_ok:
         result = "needs attention"
     elif all_packages and tesseract_ok:
-        result = "ready for Phase 1"
+        result = "ready"
     else:
-        result = "Phase 0 ready; Phase 1 dependencies are incomplete"
+        result = "core ready; ingestion/OCR dependencies are incomplete"
     print(f"\nResult: {result}")
     return 0 if core_ok else 1
 
