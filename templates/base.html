@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#F5F5F5">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/screens.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  {% include "partials/icon_sprite.html" %}
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <div class="app-frame">
+    <div class="app-shell">
+      {% include "partials/nav.html" %}
+      <main class="main" id="main-content" tabindex="-1">
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <div class="toast-region" id="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <dialog class="dialog" id="health-dialog" aria-labelledby="health-dialog-title">
+    <div class="dialog__head">
+      <div>
+        <p class="eyebrow">System check</p>
+        <h2 id="health-dialog-title">Health check</h2>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog aria-label="Close health check">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+      </button>
+    </div>
+    <div class="health-content" id="health-content">
+      <p class="muted">Run a check to inspect the local database, storage, font and OCR engine.</p>
+    </div>
+    <div class="dialog__actions">
+      <button class="btn btn--dark" type="button" data-health-check>
+        <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>
+        Run check
+      </button>
+    </div>
+  </dialog>
+
+  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

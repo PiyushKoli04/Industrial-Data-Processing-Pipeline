@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import os
+import secrets
+from datetime import date
+from pathlib import Path
+
+from flask import Flask, abort, jsonify, render_template, request, session
+
+from config import load_settings
+from db import close_db, init_db
+from routes import api_bp, pages_bp
+from services.formatting import confidence_label, format_created, status_meta
+from services.storage import ensure_data_dirs
+
+APP_VERSION = "0.1.0"
+
+
+def create_app(test_config: dict | None = None) -> Flask:
+    settings = load_settings()
+    app = Flask(__name__)
+    app.config.from_mapping(
+        SECRET_KEY=settings.secret_key,
+        APP_NAME=settings.app_name,
+        DISPLAY_NAME=settings.display_name,
+        APP_VERSION=APP_VERSION,
+        DATA_DIR=str(settings.data_dir),
+        MAX_UPLOAD_MB=settings.max_upload_mb,
+        RETENTION_HOURS=settings.retention_hours,
+        OCR_DPI=settings.ocr_dpi,
+        LOW_CONFIDENCE_THRESHOLD=settings.low_confidence_threshold,
+        TESSERACT_CMD=settings.tesseract_cmd,
+    )
+    if test_config:
+        app.config.update(test_config)
+
+    app.config["MAX_CONTENT_LENGTH"] = int(app.config["MAX_UPLOAD_MB"]) * 1024 * 1024
+    app.config["DATA_DIR"] = str(Path(app.config["DATA_DIR"]).resolve())
+    app.config["PATHS"] = ensure_data_dirs(Path(app.config["DATA_DIR"]))
+
+    app.teardown_appcontext(close_db)
+    with app.app_context():
+        init_db()
+
+    app.register_blueprint(pages_bp)
+    app.register_blueprint(api_bp)
+
+    @app.before_request
+    def csrf_protect():
+        if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+            return None
+        expected = session.get("csrf_token")
+        supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
+        if (
+            not expected
+            or not supplied
+            or not secrets.compare_digest(str(expected), str(supplied))
+        ):
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "Invalid or missing CSRF token."}), 403
+            abort(403)
+        return None
+
+    @app.after_request
+    def security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; base-uri 'self'; form-action 'self'; "
+            "frame-ancestors 'none'; img-src 'self' data:; "
+            "font-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'",
+        )
+        return response
+
+    def csrf_token() -> str:
+        token = session.get("csrf_token")
+        if not token:
+            token = secrets.token_urlsafe(32)
+            session["csrf_token"] = token
+        return token
+
+    app.jinja_env.globals["csrf_token"] = csrf_token
+    app.jinja_env.globals["status_meta"] = status_meta
+    app.jinja_env.filters["datetime_display"] = format_created
+    app.jinja_env.filters["confidence_display"] = confidence_label
+
+    @app.context_processor
+    def layout_context() -> dict:
+        endpoint = request.endpoint or ""
+        active_nav = "home"
+        if endpoint.startswith("pages.templates"):
+            active_nav = "templates"
+        elif endpoint.startswith("pages.stats"):
+            active_nav = "stats"
+        elif endpoint.startswith("pages.settings"):
+            active_nav = "settings"
+        return {
+            "active_nav": active_nav,
+            "app_name": app.config["APP_NAME"],
+            "display_name": app.config["DISPLAY_NAME"],
+            "app_version": app.config["APP_VERSION"],
+            "current_year": date.today().year,
+        }
+
+    @app.errorhandler(403)
+    def forbidden(error):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Forbidden."}), 403
+        return (
+            render_template(
+                "error.html",
+                code=403,
+                title="Access denied",
+                message="This request could not be verified. Reload the page and try again.",
+            ),
+            403,
+        )
+
+    @app.errorhandler(404)
+    def not_found(error):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Not found."}), 404
+        return (
+            render_template(
+                "error.html",
+                code=404,
+                title="Page not found",
+                message="The page or document you asked for does not exist.",
+            ),
+            404,
+        )
+
+    @app.errorhandler(413)
+    def too_large(error):
+        limit = app.config["MAX_UPLOAD_MB"]
+        if request.path.startswith("/api/"):
+            return jsonify({"error": f"File exceeds the {limit} MB limit."}), 413
+        return (
+            render_template(
+                "error.html",
+                code=413,
+                title="File too large",
+                message=f"The upload limit is {limit} MB.",
+            ),
+            413,
+        )
+
+    @app.errorhandler(500)
+    def server_error(error):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "The server could not complete the request."}), 500
+        return (
+            render_template(
+                "error.html",
+                code=500,
+                title="Something went wrong",
+                message="The local server hit an unexpected error. No document data was sent anywhere.",
+            ),
+            500,
+        )
+
+    return app
+
+
+if __name__ == "__main__":
+    app = create_app()
+    app.run(
+        host="127.0.0.1",
+        port=int(os.environ.get("PORT", "5000")),
+        debug=False,
+    )

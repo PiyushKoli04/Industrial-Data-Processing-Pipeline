@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page error-page">
+  <section class="error-page__card">
+    <span class="error-page__code">{{ code }}</span>
+    <p class="eyebrow">Local error</p>
+    <h1>{{ title }}</h1>
+    <p class="page-intro">{{ message }}</p>
+    <a class="btn btn--dark" href="{{ url_for('pages.home') }}">
+      <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
+      Back to home
+    </a>
+  </section>
+</div>
+{% endblock %}

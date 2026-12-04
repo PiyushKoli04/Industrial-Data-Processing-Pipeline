@@ -1,0 +1,12 @@
+<div class="empty-panel">
+  <span class="empty-panel__art" aria-hidden="true">
+    <svg class="icon"><use href="#i-{{ empty_icon|default('file') }}"></use></svg>
+  </span>
+  <h3>{{ empty_title|default('Nothing here yet') }}</h3>
+  <p>{{ empty_copy|default('New items will appear here.') }}</p>
+  {% if empty_action and empty_href %}
+    <a class="btn btn--dark" href="{{ empty_href }}">{{ empty_action }}</a>
+  {% elif empty_action %}
+    <button class="btn btn--dark" type="button" data-toast="{{ empty_toast|default('This action arrives in a later phase.') }}">{{ empty_action }}</button>
+  {% endif %}
+</div>

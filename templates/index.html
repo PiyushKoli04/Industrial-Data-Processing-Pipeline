@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% block title %}Home · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page page--home">
+  <header class="home-header">
+    <div class="home-header__copy">
+      <p class="eyebrow">{{ today_label }}</p>
+      <h1>Hello, {{ display_name }}<span class="title-dot">.</span></h1>
+      <p class="page-intro">Turn scanned paper into tidy, reviewable spreadsheets.</p>
+    </div>
+    <div class="home-header__tools">
+      <label class="search-field" for="document-search">
+        <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+        <span class="sr-only">Search documents</span>
+        <input id="document-search" type="search" placeholder="Search documents" autocomplete="off">
+        <button class="search-clear" id="search-clear" type="button" aria-label="Clear search" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </label>
+      <span class="offline-chip"><span class="status-dot" aria-hidden="true"></span> Offline</span>
+    </div>
+  </header>
+
+  <div class="home-top">
+    <section class="card upload-card" aria-labelledby="upload-title">
+      <div class="upload-card__content">
+        <span class="label-pill">New document</span>
+        <h2 id="upload-title">Paper in.<br>Spreadsheet out.</h2>
+        <p>Drop PDF, JPG or PNG files. You review every field before anything is exported.</p>
+        <div class="upload-card__actions">
+          <button class="btn btn--dark" id="choose-files" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>
+            Choose files
+          </button>
+          <span class="upload-hint">or drag and drop</span>
+        </div>
+        <input id="file-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff" multiple hidden>
+        <ul class="file-selection" id="file-selection" aria-live="polite"></ul>
+        <p class="upload-card__note" id="upload-note">Preview only — upload processing starts in Phase 1.</p>
+      </div>
+      <div class="upload-card__art" aria-hidden="true">
+        <svg class="hero-art" viewBox="0 0 320 280" fill="none">
+          <g transform="rotate(-7 160 140)">
+            <rect x="55" y="36" width="192" height="226" rx="28" fill="white" fill-opacity=".42"/>
+          </g>
+          <g>
+            <rect x="88" y="18" width="192" height="228" rx="28" fill="white"/>
+            <rect x="108" y="40" width="92" height="12" rx="6" fill="#0E1019"/>
+            <rect x="108" y="62" width="58" height="8" rx="4" fill="#B3A0FF"/>
+            <g transform="translate(108 86)">
+              <rect width="68" height="34" rx="9" fill="#A9CBFF"/>
+              <rect x="76" width="68" height="34" rx="9" fill="#FFE1B5"/>
+              <rect y="42" width="68" height="34" rx="9" fill="#E7E0FF"/>
+              <rect x="76" y="42" width="68" height="34" rx="9" fill="#FFA3FD"/>
+              <rect y="84" width="68" height="34" rx="9" fill="#DFF3E5"/>
+              <rect x="76" y="84" width="68" height="34" rx="9" fill="#FFBF5A"/>
+            </g>
+            <rect x="108" y="216" width="72" height="8" rx="4" fill="#0E1019" fill-opacity=".12"/>
+            <rect x="188" y="216" width="48" height="8" rx="4" fill="#0E1019" fill-opacity=".08"/>
+            <circle cx="258" cy="226" r="24" fill="#0E1019"/>
+            <path d="m247 226 7 7 13-15" stroke="#B3A0FF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+          <path d="M44 76c1.5 10 6 14.5 16 16-10 1.5-14.5 6-16 16-1.5-10-6-14.5-16-16 10-1.5 14.5-6 16-16Z" fill="#FFA3FD"/>
+          <path d="M282 54c1 6.7 4 9.7 10.7 10.7-6.7 1-9.7 4-10.7 10.7-1-6.7-4-9.7-10.7-10.7 6.7-1 9.7-4 10.7-10.7Z" fill="#FFBF5A"/>
+          <rect x="24" y="196" width="28" height="28" rx="9" fill="#A9CBFF" transform="rotate(14 38 210)"/>
+        </svg>
+      </div>
+    </section>
+
+    <aside class="card quick-card" aria-labelledby="quick-title">
+      <div class="quick-card__head">
+        <p class="eyebrow">Quick actions</p>
+        <h2 id="quick-title">Keep things moving.</h2>
+      </div>
+      <ul class="quick-list">
+        <li>
+          <a class="quick-action" href="{{ url_for('pages.templates') }}">
+            <span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></span>
+            <span><strong>New template</strong><small>Reuse a column layout</small></span>
+            <svg class="icon quick-action__arrow" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+          </a>
+        </li>
+        <li>
+          <button class="quick-action" type="button" data-toast="Export unlocks after review in Phase 2.">
+            <span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
+            <span><strong>Export</strong><small>Download the latest workbook</small></span>
+            <svg class="icon quick-action__arrow" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+          </button>
+        </li>
+        <li>
+          <button class="quick-action" type="button" data-health-check>
+            <span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span>
+            <span><strong>Health check</strong><small>Verify the local setup</small></span>
+            <svg class="icon quick-action__arrow" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+          </button>
+        </li>
+      </ul>
+    </aside>
+  </div>
+
+  <section class="week-section" aria-labelledby="week-title">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Recent activity</p>
+        <h2 id="week-title">Your week</h2>
+      </div>
+      <span class="section-meta">Last 7 days</span>
+    </div>
+    <div class="day-strip" id="day-filter" role="group" aria-label="Filter documents by upload day">
+      <button class="day-pill day-pill--all is-active" type="button" data-date="" aria-pressed="true" aria-label="Show documents from all days">
+        <span class="day-name">All</span>
+        <span class="day-num">{{ jobs|length }}</span>
+        <span class="day-dot day-dot--all" aria-hidden="true"></span>
+      </button>
+      {% for day in days %}
+        <button class="day-pill{% if day.count %} has-documents{% endif %}" type="button" data-date="{{ day.iso }}" aria-pressed="false" aria-label="{{ day.full_label }}, {{ day.count }} document{% if day.count != 1 %}s{% endif %}">
+          <span class="day-name">{{ day.weekday }}</span>
+          <span class="day-num">{{ day.day }}</span>
+          <span class="day-dot{% if not day.count %} is-hidden{% endif %}" aria-hidden="true"></span>
+        </button>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="documents-section" id="documents" aria-labelledby="documents-title" aria-busy="false">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Workspace</p>
+        <h2 id="documents-title">Your documents</h2>
+      </div>
+      <span class="section-meta"><span id="documents-count">{{ jobs|length }}</span> <span id="documents-count-label">document{% if jobs|length != 1 %}s{% endif %}</span></span>
+    </div>
+
+    <div class="documents-grid" id="documents-grid">
+      {% for job in jobs %}
+        {% include "partials/job_card.html" %}
+      {% endfor %}
+    </div>
+
+    <div class="skeleton-grid" id="documents-loading" hidden aria-hidden="true">
+      {% for item in range(6) %}
+        <div class="skeleton-card">
+          <span class="skeleton-line skeleton-line--sm"></span>
+          <span class="skeleton-line skeleton-line--lg"></span>
+          <span class="skeleton-line skeleton-line--md"></span>
+        </div>
+      {% endfor %}
+    </div>
+
+    <div class="empty-panel" id="documents-empty" {% if jobs %}hidden{% endif %}>
+      <span class="empty-panel__art" aria-hidden="true">
+        <svg class="icon"><use href="#i-file"></use></svg>
+      </span>
+      <h3 id="documents-empty-title">No documents yet</h3>
+      <p id="documents-empty-copy">New documents will appear here once upload processing is connected.</p>
+      <button class="btn btn--dark" type="button" data-clear-filters hidden>Show all documents</button>
+    </div>
+
+    <div class="error-panel" id="documents-error" role="alert" hidden>
+      <span class="error-panel__art" aria-hidden="true">
+        <svg class="icon"><use href="#i-alert"></use></svg>
+      </span>
+      <div>
+        <h3>Could not load documents</h3>
+        <p>The local server did not answer. Your files are unchanged.</p>
+      </div>
+      <button class="btn btn--light" type="button" data-retry-jobs>
+        <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+        Try again
+      </button>
+    </div>
+
+    <noscript>
+      <p class="muted">Search and day filters need JavaScript. All documents are shown above.</p>
+    </noscript>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/home.js') }}" defer></script>
+{% endblock %}

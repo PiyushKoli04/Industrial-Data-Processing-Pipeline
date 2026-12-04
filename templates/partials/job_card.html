@@ -1,0 +1,45 @@
+{% set meta = status_meta(job.status) %}
+<article class="job-card job-card--{{ meta.tone }}" data-job-id="{{ job.id }}">
+  <a class="job-card__link" href="{{ url_for('pages.job_detail', job_id=job.id) }}" aria-label="Open {{ job.file_name }}"></a>
+  <div class="job-card__top">
+    <span class="status-chip status-chip--{{ meta.tone }}">
+      <svg class="icon{% if job.status == 'processing' %} icon--spin{% endif %}" aria-hidden="true"><use href="#i-{{ meta.icon }}"></use></svg>
+      {{ meta.label }}
+    </span>
+    <span class="file-type">{{ job.file_ext|upper }}</span>
+  </div>
+
+  <div class="job-card__body">
+    <span class="file-mark" aria-hidden="true">
+      <svg class="icon"><use href="#i-file"></use></svg>
+    </span>
+    <div class="job-card__copy">
+      <h3>{{ job.file_name }}</h3>
+      <p>
+        {{ job.pages }} page{% if job.pages != 1 %}s{% endif %}
+        <span aria-hidden="true">·</span>
+        {{ job.confidence|confidence_display }}
+      </p>
+    </div>
+  </div>
+
+  <div class="job-card__foot">
+    {% if job.status == 'processing' %}
+      <progress class="progress" value="{{ job.progress }}" max="100">{{ job.progress }}%</progress>
+      <span class="job-hint">{{ job.progress }}%</span>
+    {% elif job.status == 'review' %}
+      <span class="job-hint">Check flagged fields</span>
+      <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+    {% elif job.status == 'exported' %}
+      <span class="job-hint">Workbook ready</span>
+      <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+    {% elif job.status == 'failed' %}
+      <span class="job-hint job-hint--error">{{ job.error or 'Processing failed' }}</span>
+    {% elif job.status == 'expired' %}
+      <span class="job-hint">Files removed after retention</span>
+    {% else %}
+      <span class="job-hint">Waiting in queue</span>
+      <svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>
+    {% endif %}
+  </div>
+</article>

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Templates · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page">
+  <header class="page-head page-head--row">
+    <div>
+      <p class="eyebrow">Reusable structures</p>
+      <h1>Templates</h1>
+      <p class="page-intro">Save a column layout once and reuse it on similar documents.</p>
+    </div>
+    <button class="btn btn--dark" type="button" data-toast="The template editor arrives in Phase 2.">
+      <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+      New template
+    </button>
+  </header>
+
+  {% if templates %}
+    <div class="template-grid">
+      {% for template in templates %}
+        <article class="template-card">
+          <span class="template-card__mark" aria-hidden="true">
+            <svg class="icon"><use href="#i-templates"></use></svg>
+          </span>
+          <div>
+            <h2>{{ template.name }}</h2>
+            <p>{{ template.column_count }} column{% if template.column_count != 1 %}s{% endif %} · saved {{ template.created_label }}</p>
+          </div>
+          <span class="template-card__badge">Saved</span>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    {% set empty_icon = 'templates' %}
+    {% set empty_title = 'No templates yet' %}
+    {% set empty_copy = 'Save a review layout as a template to reuse it across receipts, invoices and mark sheets.' %}
+    {% set empty_action = 'Create a template' %}
+    {% set empty_toast = 'The template editor arrives in Phase 2.' %}
+    {% include "partials/empty_state.html" %}
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Settings · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Local configuration</p>
+      <h1>Settings</h1>
+      <p class="page-intro">A read-only view of this Phase 0 build. Editable settings arrive with the processing pipeline.</p>
+    </div>
+  </header>
+
+  <div class="settings-grid">
+    <section class="settings-card settings-card--dark">
+      <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
+      <p class="eyebrow">Processing mode</p>
+      <h2>{{ settings.mode }}</h2>
+      <p>Documents are processed on this computer. The online adapter is intentionally not implemented in this phase.</p>
+      <span class="settings-badge"><span class="status-dot" aria-hidden="true"></span> No network calls</span>
+    </section>
+
+    <section class="settings-card settings-card--lilac">
+      <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg></span>
+      <p class="eyebrow">OCR engine</p>
+      <h2>{{ settings.ocr_engine }}</h2>
+      <p>Local printed-text OCR. Handwriting accuracy is not guaranteed and always needs review.</p>
+      <dl class="info-list">
+        <div><dt>Render DPI</dt><dd>{{ settings.ocr_dpi }}</dd></div>
+        <div><dt>Language</dt><dd>English</dd></div>
+      </dl>
+    </section>
+
+    <section class="settings-card">
+      <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-archive"></use></svg></span>
+      <p class="eyebrow">Data &amp; privacy</p>
+      <h2>Local and temporary</h2>
+      <dl class="info-list">
+        <div><dt>Retention</dt><dd>{{ settings.retention_hours }} hours</dd></div>
+        <div><dt>Upload limit</dt><dd>{{ settings.max_upload_mb }} MB</dd></div>
+        <div><dt>Low-confidence flag</dt><dd>Below {{ (settings.low_confidence_threshold * 100)|round|int }}%</dd></div>
+        <div><dt>Data folder</dt><dd class="info-list__path">{{ settings.data_dir }}</dd></div>
+      </dl>
+    </section>
+
+    <section class="settings-card">
+      <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span>
+      <p class="eyebrow">Build health</p>
+      <h2>Version {{ settings.version }}</h2>
+      <p>Check the database, storage, bundled font and OCR engine before processing documents.</p>
+      <button class="btn btn--dark" type="button" data-health-check>
+        <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>
+        Run health check
+      </button>
+    </section>
+  </div>
+</div>
+{% endblock %}

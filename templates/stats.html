@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Stats · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Local overview</p>
+      <h1>Stats</h1>
+      <p class="page-intro">Simple counts from your local job history. Nothing leaves this device.</p>
+    </div>
+  </header>
+
+  <section class="stat-grid" aria-label="Document statistics">
+    <article class="stat-card stat-card--dark">
+      <span class="stat-label">Total documents</span>
+      <strong class="stat-value">{{ stats.total }}</strong>
+      <span class="stat-foot">All time</span>
+    </article>
+    <article class="stat-card stat-card--orange">
+      <span class="stat-label">Needs review</span>
+      <strong class="stat-value">{{ stats.status_counts.review }}</strong>
+      <span class="stat-foot">Waiting for a person</span>
+    </article>
+    <article class="stat-card stat-card--blue">
+      <span class="stat-label">Exported</span>
+      <strong class="stat-value">{{ stats.status_counts.exported }}</strong>
+      <span class="stat-foot">Ready spreadsheets</span>
+    </article>
+    <article class="stat-card stat-card--lilac">
+      <span class="stat-label">Average confidence</span>
+      <strong class="stat-value">{% if stats.avg_confidence is not none %}{{ (stats.avg_confidence * 100)|round|int }}%{% else %}—{% endif %}</strong>
+      <span class="stat-foot">Across scored jobs</span>
+    </article>
+  </section>
+
+  <div class="stats-lower">
+    <section class="panel" aria-labelledby="status-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Distribution</p>
+          <h2 id="status-title">By status</h2>
+        </div>
+      </div>
+      <ul class="status-list">
+        {% for item in breakdown %}
+          <li>
+            <span class="status-chip status-chip--{{ item.meta.tone }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-{{ item.meta.icon }}"></use></svg>
+              {{ item.meta.label }}
+            </span>
+            <strong>{{ item.count }}</strong>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="panel" aria-labelledby="totals-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">At a glance</p>
+          <h2 id="totals-title">Totals</h2>
+        </div>
+      </div>
+      <div class="mini-stat-list">
+        <div class="mini-stat"><span>Pages processed</span><strong>{{ stats.pages }}</strong></div>
+        <div class="mini-stat"><span>Saved templates</span><strong>{{ stats.templates }}</strong></div>
+        <div class="mini-stat"><span>Queued</span><strong>{{ stats.status_counts.queued }}</strong></div>
+        <div class="mini-stat"><span>Failed</span><strong>{{ stats.status_counts.failed }}</strong></div>
+        <div class="mini-stat"><span>Expired</span><strong>{{ stats.status_counts.expired }}</strong></div>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

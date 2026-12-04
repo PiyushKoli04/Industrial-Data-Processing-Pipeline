@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}{{ job.file_name }} · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page">
+  <a class="back-link" href="{{ url_for('pages.home') }}">
+    <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
+    Back to documents
+  </a>
+
+  <header class="detail-header">
+    <div>
+      <p class="eyebrow">Document workspace</p>
+      <h1 class="detail-title">{{ job.file_name }}</h1>
+      <p class="page-intro">Uploaded {{ created_label }} · {{ job.pages }} page{% if job.pages != 1 %}s{% endif %} · {{ confidence_label }}</p>
+    </div>
+    <div class="detail-header__badges">
+      <span class="status-chip status-chip--{{ meta.tone }} status-chip--large">
+        <svg class="icon{% if job.status == 'processing' %} icon--spin{% endif %}" aria-hidden="true"><use href="#i-{{ meta.icon }}"></use></svg>
+        {{ meta.label }}
+      </span>
+      {% if job.is_sample %}
+        <span class="sample-badge">Sample</span>
+      {% endif %}
+    </div>
+  </header>
+
+  <div class="detail-grid">
+    <section class="panel document-preview" aria-labelledby="preview-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Source preview</p>
+          <h2 id="preview-title">Page 1</h2>
+        </div>
+        <span class="section-meta">Preview</span>
+      </div>
+      <div class="page-canvas" aria-label="Placeholder page preview">
+        <div class="page-sheet">
+          <span class="page-sheet__bar page-sheet__bar--title"></span>
+          <span class="page-sheet__bar page-sheet__bar--short"></span>
+          <div class="page-sheet__table">
+            <span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <span class="page-sheet__bar"></span>
+          <span class="page-sheet__bar page-sheet__bar--short"></span>
+        </div>
+      </div>
+      <p class="muted centered">Page images and OCR overlays arrive in Phase 1.</p>
+    </section>
+
+    <section class="panel detail-side" aria-labelledby="next-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Current step</p>
+          <h2 id="next-title">What happens next</h2>
+        </div>
+      </div>
+      <div class="phase-note phase-note--{{ meta.tone }}">
+        <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-{{ meta.icon }}"></use></svg></span>
+        <p>{{ message }}</p>
+      </div>
+
+      {% if job.status == 'processing' %}
+        <div class="progress-block">
+          <div class="progress-block__label"><span>Processing</span><strong>{{ job.progress }}%</strong></div>
+          <progress class="progress progress--large" value="{{ job.progress }}" max="100">{{ job.progress }}%</progress>
+        </div>
+      {% endif %}
+
+      {% if job.error %}
+        <div class="error-panel error-panel--compact" role="alert">
+          <span class="error-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-alert"></use></svg></span>
+          <div><h3>Recorded error</h3><p>{{ job.error }}</p></div>
+        </div>
+      {% endif %}
+
+      <dl class="info-list">
+        <div><dt>File type</dt><dd>{{ job.file_ext|upper }}</dd></div>
+        <div><dt>Pages</dt><dd>{{ job.pages }}</dd></div>
+        <div><dt>Confidence</dt><dd>{{ confidence_label }}</dd></div>
+        <div><dt>Uploaded</dt><dd>{{ created_label }}</dd></div>
+      </dl>
+
+      <a class="btn btn--light" href="{{ url_for('pages.home') }}">Return home</a>
+    </section>
+  </div>
+</div>
+{% endblock %}
