@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document Preprocessing Tester</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--text:#1d2330;--muted:#667085;--line:#e1e5ec;--accent:#2f5bea;--ok:#12805c;--bad:#c0362c;--chip:#eef2ff}
+  @media (prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1d222b;--text:#e8ebf1;--muted:#98a2b3;--line:#2e3542;--accent:#6f93ff;--ok:#4cc9a0;--bad:#ff7b72;--chip:#252c3d}}
+  *{box-sizing:border-box} body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--text)}
+  header{padding:18px 24px;border-bottom:1px solid var(--line);background:var(--card)}
+  header h1{margin:0;font-size:18px} header p{margin:2px 0 0;color:var(--muted);font-size:13px}
+  main{display:grid;grid-template-columns:320px 1fr;gap:20px;padding:20px 24px;max-width:1500px;margin:auto}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 10px}
+  #drop{border:2px dashed var(--line);border-radius:10px;padding:22px 10px;text-align:center;color:var(--muted);cursor:pointer}
+  #drop.over{border-color:var(--accent);color:var(--accent)} #fname{margin-top:8px;font-size:13px;word-break:break-all}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:7px 0;font-size:14px}
+  .row label{flex:1} select,input[type=number]{width:96px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text)}
+  fieldset{border:0;padding:0;margin:14px 0 0} .sub{margin-left:18px;padding-left:10px;border-left:2px solid var(--line)}
+  button{width:100%;margin-top:16px;padding:11px;border:0;border-radius:8px;background:var(--accent);color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.5;cursor:wait}
+  #status{padding:10px 12px;border-radius:8px;margin-bottom:14px;font-size:14px;display:none}
+  #status.ok{display:block;background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+  #status.bad{display:block;background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+  .imgs{display:grid;grid-template-columns:1fr 1fr;gap:14px} @media(max-width:700px){.imgs{grid-template-columns:1fr}}
+  .imgbox{border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:70vh;background:repeating-conic-gradient(#8881 0 25%,transparent 0 50%) 0 0/16px 16px}
+  .imgbox img{display:block;width:100%;cursor:zoom-in} .imgbox.zoom img{width:auto;max-width:none;cursor:zoom-out}
+  .cap{font-size:13px;color:var(--muted);margin:0 0 6px;display:flex;justify-content:space-between}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0} .chip{background:var(--chip);padding:2px 10px;border-radius:99px;font-size:12.5px}
+  .chip.skip{opacity:.5;text-decoration:line-through}
+  table{border-collapse:collapse;font-size:13.5px;width:100%} td{padding:4px 8px;border-bottom:1px solid var(--line)} td:first-child{color:var(--muted);width:150px}
+  a.dl{color:var(--accent);font-weight:600;text-decoration:none} .hint{font-size:12px;color:var(--muted);margin-top:8px}
+  #pages{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px} #pages button{width:auto;margin:0;padding:4px 12px;font-size:13px;background:var(--chip);color:var(--text);font-weight:500}
+  #pages button.active{background:var(--accent);color:#fff} #pages button.failed{outline:2px solid var(--bad)}
+  #warn{font-size:13px;color:var(--bad);margin:0 0 10px}
+  #empty{color:var(--muted);text-align:center;padding:60px 10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Document Preprocessing Tester</h1>
+  <p>Runs your real OpenCV pipeline locally. Originals are never modified.</p>
+</header>
+
+<main>
+  <aside class="card">
+    <h2>1. Image or PDF</h2>
+    <div id="drop">Click or drop an image / PDF here<br><small>{{ extensions }}</small></div>
+    <input type="file" id="file" accept=".jpg,.jpeg,.png,.tif,.tiff,.pdf" hidden>
+    <div id="fname"></div>
+
+    <h2 style="margin-top:18px">2. Steps</h2>
+    <div class="row"><label>Orientation fix</label>
+      <select id="manual_rotation"><option value="0">None</option><option value="90">90° clockwise</option><option value="180">180°</option><option value="270">90° counter-cw</option></select></div>
+    <div class="row"><label><input type="checkbox" id="enable_grayscale" checked> Grayscale</label></div>
+    <div class="row"><label><input type="checkbox" id="enable_resize" checked> Resolution normalize</label></div>
+    <div class="sub"><div class="row"><label>Target long side (px)</label><input type="number" id="target_long_side" value="3000" min="200" step="100"></div></div>
+    <div class="row"><label><input type="checkbox" id="enable_denoise" checked> Noise removal</label></div>
+    <div class="sub">
+      <div class="row"><label>Method</label><select id="denoise_method"><option>median</option><option>gaussian</option></select></div>
+      <div class="row"><label>Kernel (odd)</label><input type="number" id="denoise_kernel_size" value="3" min="1" step="2"></div>
+    </div>
+    <div class="row"><label><input type="checkbox" id="enable_sharpen"> Sharpen (for blurry)</label></div>
+    <div class="sub"><div class="row"><label>Amount</label><input type="number" id="sharpen_amount" value="1.0" min="0" step="0.5"></div></div>
+    <div class="row"><label><input type="checkbox" id="enable_deskew" checked> Deskew</label></div>
+    <div class="sub">
+      <div class="row"><label>Detection</label><select id="deskew_method"><option value="auto">auto (lines + text)</option><option value="hough">ruled lines only</option><option value="projection">text rows only</option></select></div>
+      <div class="row"><label>Max angle (°)</label><input type="number" id="deskew_max_angle" value="45" min="1" max="45"></div>
+      <div class="row"><label>Manual angle (°)</label><input type="number" id="deskew_manual_angle" placeholder="auto" step="0.5"></div>
+      <div class="hint" style="margin-top:2px">Manual: positive = counter-clockwise. Leave empty for auto.</div>
+    </div>
+    <div class="row"><label><input type="checkbox" id="enable_contrast" checked> Contrast (CLAHE)</label></div>
+    <div class="sub"><div class="row"><label>Clip limit</label><input type="number" id="clahe_clip_limit" value="2.0" min="0.5" step="0.5"></div></div>
+    <div class="row"><label><input type="checkbox" id="enable_binarization" checked> Binarization</label></div>
+    <div class="sub">
+      <div class="row"><label>Method</label><select id="threshold_method"><option>adaptive</option><option>otsu</option></select></div>
+      <div class="row"><label>Block size (odd)</label><input type="number" id="adaptive_block_size" value="41" min="3" step="2"></div>
+      <div class="row"><label>Constant C</label><input type="number" id="adaptive_c" value="15"></div>
+      <div class="row"><label><input type="checkbox" id="enable_speckle_removal" checked> Remove speckles</label></div>
+    </div>
+    <div class="hint">Block size / C apply to adaptive only. Tip: blurry scans work best with Sharpen + adaptive.</div>
+    <div class="row" style="margin-top:12px"><label>PDF render DPI</label><input type="number" id="pdf_dpi" value="300" min="72" max="600" step="50"></div>
+    <div class="row"><label>PDF max pages</label><input type="number" id="pdf_max_pages" value="50" min="1" max="500"></div>
+    <button id="run" disabled>Process</button>
+  </aside>
+
+  <section>
+    <div id="status"></div>
+    <div id="results" class="card" hidden>
+      <div id="pages"></div><div id="warn"></div>
+      <div class="imgs">
+        <div><p class="cap"><span>Original</span><span id="osize"></span></p><div class="imgbox"><img id="orig" alt="Original"></div></div>
+        <div><p class="cap"><span>Processed</span><span id="psize"></span></p><div class="imgbox"><img id="proc" alt="Processed"></div></div>
+      </div>
+      <div class="hint">Click an image to toggle full-size zoom.</div>
+      <div class="chips" id="chips"></div>
+      <table id="meta"></table>
+      <p><a class="dl" id="dl" download>⬇ Download processed image</a>
+         <span id="zipwrap" hidden> &nbsp;·&nbsp; <a class="dl" id="zip">⬇ Download all pages (ZIP)</a></span></p>
+    </div>
+    <div id="empty" class="card">Choose an image or PDF and press <b>Process</b> to see the result.</div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const drop = $("drop"), fileInput = $("file"), runBtn = $("run");
+let chosen = null;
+
+function setFile(f){ chosen = f; $("fname").textContent = f ? f.name : ""; runBtn.disabled = !f; }
+drop.onclick = () => fileInput.click();
+fileInput.onchange = () => setFile(fileInput.files[0]);
+["dragover","dragenter"].forEach(e => drop.addEventListener(e, ev => {ev.preventDefault(); drop.classList.add("over");}));
+["dragleave","drop"].forEach(e => drop.addEventListener(e, ev => {ev.preventDefault(); drop.classList.remove("over");}));
+drop.addEventListener("drop", ev => { if (ev.dataTransfer.files[0]) setFile(ev.dataTransfer.files[0]); });
+document.querySelectorAll(".imgbox").forEach(b => b.onclick = () => b.classList.toggle("zoom"));
+
+// Binarization off => speckle removal makes no sense
+$("enable_binarization").onchange = e => { $("enable_speckle_removal").disabled = !e.target.checked; };
+
+function showStatus(ok, msg){ const s = $("status"); s.className = ok ? "ok" : "bad"; s.textContent = msg; }
+
+let doc = null;
+
+function showPage(i){
+  const pg = doc.pages[i];
+  document.querySelectorAll("#pages button").forEach((b, k) => b.classList.toggle("active", k === i));
+  const bust = "?t=" + Date.now();
+  const ok = !!pg.processed_url;
+  $("orig").src = pg.original_url ? pg.original_url + bust : "";
+  $("proc").src = ok ? pg.processed_url + bust : "";
+  $("osize").textContent = pg.original_size ? pg.original_size.join(" × ") + " px" : "";
+  $("psize").textContent = pg.output_size ? pg.output_size.join(" × ") + " px" : "";
+  $("dl").hidden = !ok;
+  if (ok) { $("dl").href = pg.processed_url; $("dl").download = pg.output_name; }
+
+  const chips = $("chips"); chips.replaceChildren();
+  pg.steps_applied.forEach(s => { const c = document.createElement("span"); c.className = "chip"; c.textContent = s; chips.append(c); });
+  pg.steps_skipped.forEach(s => { const c = document.createElement("span"); c.className = "chip skip"; c.textContent = s; chips.append(c); });
+
+  const dir = pg.deskew_angle > 0 ? " (counter-clockwise)" : pg.deskew_angle < 0 ? " (clockwise)" : "";
+  const rows = [["Input file", doc.input_path + (pg.page_number ? "  —  page " + pg.page_number + " of " + doc.page_count : "")],
+                ["Output file", pg.output_name || "—"],
+                ["Deskew correction", pg.deskew_angle + "°" + dir + (pg.deskew_method ? " via " + pg.deskew_method : "")],
+                ["Page status", pg.status + (pg.error ? ": " + pg.error : "")]];
+  const meta = $("meta"); meta.replaceChildren();
+  rows.forEach(([k, v]) => { const tr = meta.insertRow(); tr.insertCell().textContent = k; tr.insertCell().textContent = v; });
+}
+
+runBtn.onclick = async () => {
+  if (!chosen) return;
+  const fd = new FormData();
+  fd.append("image", chosen);
+  document.querySelectorAll("aside input, aside select").forEach(el => {
+    if (el.type === "file") return;
+    fd.append(el.id, el.type === "checkbox" ? el.checked : el.value);
+  });
+  runBtn.disabled = true; runBtn.textContent = chosen.name.toLowerCase().endsWith(".pdf") ? "Processing pages…" : "Processing…";
+  try {
+    const res = await fetch("/process", {method: "POST", body: fd});
+    const d = await res.json();
+    if (d.status === "failed" || !d.pages) {
+      $("results").hidden = true;
+      showStatus(false, "Failed: " + (d.error || (d.pages && d.pages[0] && d.pages[0].error) || "unknown error"));
+      return;
+    }
+    doc = d;
+    const done = d.pages.filter(p => p.processed_url).length;
+    showStatus(d.status === "success",
+      d.file_type === "pdf" ? "Status: " + d.status + " — " + done + " of " + d.pages.length + " page(s) processed"
+                            : "Status: " + d.status);
+    $("empty").hidden = true; $("results").hidden = false;
+
+    $("warn").textContent = (d.warnings || []).join("  ");
+    const nav = $("pages"); nav.replaceChildren();
+    if (d.pages.length > 1) {
+      d.pages.forEach((p, i) => {
+        const b = document.createElement("button");
+        b.textContent = "Page " + (p.page_number || i + 1);
+        if (!p.processed_url) b.classList.add("failed");
+        b.onclick = () => showPage(i);
+        nav.append(b);
+      });
+    }
+    $("zipwrap").hidden = !d.zip_url; if (d.zip_url) $("zip").href = d.zip_url;
+    showPage(0);
+  } catch (err) {
+    showStatus(false, "Request failed: " + err.message);
+  } finally {
+    runBtn.disabled = false; runBtn.textContent = "Process";
+  }
+};
+</script>
+</body>
+</html>
