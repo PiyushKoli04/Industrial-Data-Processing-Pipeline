@@ -1,6 +1,6 @@
 # DocuSheet — Document to Excel
 
-Offline-first document processing app. This repository currently contains **Phase 2 complete** and **Phase 3 code-complete**: the versioned contracts, local ingestion → preprocessing → OCR pipeline, field/table extraction, review workspace, schema editing, validation, XLSX export, reusable templates, a deterministic document-type rules baseline, per-type extraction profiles, template matching, a labelling workflow, an evaluation harness and a gated classifier training path.
+offline-first document processing app. This repository currently contains **Phase 2 complete** and **Phase 3 code-complete**: the versioned contracts, local ingestion → preprocessing → OCR pipeline, field/table extraction, review workspace, schema editing, validation, XLSX export, reusable templates, a deterministic document-type rules baseline, per-type extraction profiles, template matching, a labelling workflow, an evaluation harness and a gated classifier training path.
 
 Statistical classification is intentionally not trained yet. The labelled dataset has fewer than the required 30 verified samples per content type, so every class is reported as unsupported, the training script refuses to run, and no F1 target is claimed as met.
 
