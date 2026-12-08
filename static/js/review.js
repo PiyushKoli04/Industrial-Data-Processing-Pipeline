@@ -1,0 +1,982 @@
+(() => {
+  "use strict";
+
+  const root = document.querySelector("[data-review-page]");
+  if (!root) return;
+
+  const jobId = root.getAttribute("data-job-id");
+  const lowConfidence = Number(root.getAttribute("data-low-confidence")) || 0.75;
+  const apiFetch = window.DocuSheet && window.DocuSheet.apiFetch
+    ? window.DocuSheet.apiFetch
+    : (url, options) => fetch(url, options);
+  const showToast = window.DocuSheet && window.DocuSheet.showToast
+    ? window.DocuSheet.showToast
+    : (message) => window.console.log(message);
+
+  const editor = root.querySelector("[data-schema-editor]");
+  const preview = root.querySelector("[data-preview]");
+  const summary = root.querySelector("[data-validation-summary]");
+  const schemaNote = root.querySelector("[data-schema-note]");
+  const saveNote = root.querySelector("[data-save-note]");
+  const templateSelect = root.querySelector("[data-template-select]");
+  const templateHint = root.querySelector("[data-template-hint]");
+
+  let schema = null;
+  let availableFields = [];
+  let availableTables = [];
+  let records = [];
+  let issues = [];
+  let reportSummary = null;
+  let templates = new Map();
+  let dirty = false;
+
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function slug(value, fallback) {
+    const cleaned = String(value || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 64);
+    return cleaned || fallback;
+  }
+
+  function uniqueKey(base, used) {
+    let candidate = base;
+    let counter = 2;
+    while (used.has(candidate)) {
+      candidate = `${base}_${counter}`;
+      counter += 1;
+    }
+    used.add(candidate);
+    return candidate;
+  }
+
+  function uniqueHeader(base, used) {
+    let candidate = base;
+    let counter = 2;
+    while (used.has(candidate.trim().toLowerCase())) {
+      candidate = `${base} (${counter})`;
+      counter += 1;
+    }
+    used.add(candidate.trim().toLowerCase());
+    return candidate;
+  }
+
+  function systemColumns() {
+    return [
+      { key: "source_file", header: "Source File", type: "text", source: { kind: "blank" }, required: false },
+      { key: "source_page", header: "Source Page", type: "integer", source: { kind: "blank" }, required: false }
+    ];
+  }
+
+  function firstTable() {
+    return availableTables[0] || null;
+  }
+
+  function sourceFor(kind) {
+    if (kind === "field") {
+      return { kind: "field", field_key: availableFields[0] ? availableFields[0].key : "" };
+    }
+    if (kind === "table_column") {
+      const table = firstTable();
+      return {
+        kind: "table_column",
+        table_id: table ? table.table_id : "",
+        header: table && table.headers.length ? table.headers[0] : ""
+      };
+    }
+    if (kind === "constant") {
+      return { kind: "constant", value: "" };
+    }
+    return { kind: "blank" };
+  }
+
+  function newColumn(usedKeys, usedHeaders, kind) {
+    return {
+      key: uniqueKey("column", usedKeys),
+      header: uniqueHeader("Column", usedHeaders),
+      type: "text",
+      source: sourceFor(kind || "blank"),
+      required: false
+    };
+  }
+
+  function fallbackSchema() {
+    const usedKeys = new Set(["source_file", "source_page"]);
+    const usedHeaders = new Set(["source file", "source page"]);
+    const columns = systemColumns();
+    availableFields.forEach((field) => {
+      if (usedKeys.has(field.key)) return;
+      columns.push({
+        key: uniqueKey(slug(field.key, "field"), usedKeys),
+        header: uniqueHeader(field.label || field.key, usedHeaders),
+        type: field.type || "text",
+        source: { kind: "field", field_key: field.key },
+        required: false
+      });
+    });
+
+    const sheets = [{
+      name: "Extracted data",
+      record_mode: "document",
+      columns
+    }];
+
+    const groups = new Map();
+    availableTables.forEach((table) => {
+      const signature = `${table.table_id}|${(table.headers || []).join("|")}`;
+      if (!groups.has(signature)) {
+        groups.set(signature, table);
+      }
+    });
+    let index = 1;
+    groups.forEach((table) => {
+      const tableKeys = new Set(["source_file", "source_page"]);
+      const tableHeaders = new Set(["source file", "source page"]);
+      const tableColumns = systemColumns();
+      (table.headers || []).forEach((header, headerIndex) => {
+        tableColumns.push({
+          key: uniqueKey(slug(header, `column_${headerIndex + 1}`), tableKeys),
+          header: uniqueHeader(header || `Column ${headerIndex + 1}`, tableHeaders),
+          type: "text",
+          source: {
+            kind: "table_column",
+            table_id: table.table_id,
+            header: header || `Column ${headerIndex + 1}`
+          },
+          required: false
+        });
+      });
+      sheets.push({
+        name: `Table ${index}`,
+        record_mode: "page",
+        columns: tableColumns
+      });
+      index += 1;
+    });
+
+    return { version: "1.0", sheets };
+  }
+
+  function markDirty() {
+    dirty = true;
+    if (schemaNote) schemaNote.textContent = "Unsaved schema changes.";
+  }
+
+  function setNote(message) {
+    if (schemaNote) schemaNote.textContent = message || "";
+    dirty = false;
+  }
+
+  function inputField(value, attributes, type) {
+    const input = document.createElement("input");
+    input.type = type || "text";
+    input.value = value === null || value === undefined ? "" : String(value);
+    Object.entries(attributes || {}).forEach(([key, val]) => {
+      input.setAttribute(key, String(val));
+    });
+    return input;
+  }
+
+  function selectField(current, options, attributes) {
+    const select = document.createElement("select");
+    Object.entries(attributes || {}).forEach(([key, val]) => {
+      select.setAttribute(key, String(val));
+    });
+    options.forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      option.selected = String(value) === String(current);
+      select.appendChild(option);
+    });
+    return select;
+  }
+
+  function binding(sheetIndex, columnIndex, path) {
+    const attributes = { "data-sheet-index": sheetIndex, "data-bind": path };
+    if (columnIndex !== null && columnIndex !== undefined) {
+      attributes["data-column-index"] = columnIndex;
+    }
+    return attributes;
+  }
+
+  function renderSourceDetail(sheetIndex, columnIndex, column) {
+    const detail = element("div", "schema-source-detail");
+    const kind = column.source.kind;
+    if (kind === "field") {
+      const fieldKeys = new Set(availableFields.map((field) => field.key));
+      if (column.source.field_key && !fieldKeys.has(column.source.field_key)) {
+        fieldKeys.add(column.source.field_key);
+      }
+      const options = Array.from(fieldKeys).map((key) => {
+        const field = availableFields.find((item) => item.key === key);
+        return [key, field ? `${field.label} (${key})` : key];
+      });
+      if (!options.length) {
+        detail.appendChild(inputField(column.source.field_key || "", binding(sheetIndex, columnIndex, "source.field_key")));
+      } else {
+        detail.appendChild(selectField(column.source.field_key || "", options, binding(sheetIndex, columnIndex, "source.field_key")));
+      }
+    } else if (kind === "table_column") {
+      const tableOptions = [];
+      const seen = new Set();
+      availableTables.forEach((table) => {
+        if (seen.has(table.table_id)) return;
+        seen.add(table.table_id);
+        tableOptions.push([table.table_id, `Table ${table.table_id} · page ${table.page}`]);
+      });
+      if (!tableOptions.length) {
+        detail.appendChild(inputField(column.source.table_id || "", binding(sheetIndex, columnIndex, "source.table_id")));
+        detail.appendChild(inputField(column.source.header || "", binding(sheetIndex, columnIndex, "source.header")));
+      } else {
+        detail.appendChild(selectField(column.source.table_id || "", tableOptions, binding(sheetIndex, columnIndex, "source.table_id")));
+        const table = availableTables.find((item) => item.table_id === column.source.table_id) || firstTable();
+        const headers = table ? table.headers : [];
+        const headerOptions = headers.map((header) => [header, header]);
+        if (column.source.header && !headers.includes(column.source.header)) {
+          headerOptions.push([column.source.header, column.source.header]);
+        }
+        if (!headerOptions.length) {
+          headerOptions.push(["", "Choose a table first"]);
+        }
+        detail.appendChild(selectField(column.source.header || "", headerOptions, binding(sheetIndex, columnIndex, "source.header")));
+      }
+    } else if (kind === "constant") {
+      detail.appendChild(inputField(column.source.value || "", binding(sheetIndex, columnIndex, "source.value")));
+    } else {
+      detail.appendChild(element("span", "muted", "No value is written for this column."));
+    }
+    return detail;
+  }
+
+  function renderSchema() {
+    if (!editor) return;
+    editor.replaceChildren();
+    if (!schema || !Array.isArray(schema.sheets) || !schema.sheets.length) {
+      const empty = element("div", "empty-panel empty-panel--flush");
+      empty.appendChild(element("h3", null, "No schema yet"));
+      empty.appendChild(element("p", null, "Add a sheet to start mapping fields and table columns."));
+      const button = element("button", "btn btn--dark", "Add a sheet");
+      button.type = "button";
+      button.setAttribute("data-add-sheet", "");
+      empty.appendChild(button);
+      editor.appendChild(empty);
+      return;
+    }
+
+    schema.sheets.forEach((sheet, sheetIndex) => {
+      const section = element("section", "schema-sheet");
+      const head = element("div", "schema-sheet__head");
+
+      const nameInput = inputField(sheet.name, {
+        ...binding(sheetIndex, null, "name"),
+        "aria-label": "Sheet name",
+        maxlength: "31"
+      });
+      nameInput.classList.add("schema-sheet__name");
+      head.appendChild(nameInput);
+
+      const modeSelect = selectField(
+        sheet.record_mode || "document",
+        [["document", "One row per file"], ["page", "One row per page"]],
+        binding(sheetIndex, null, "record_mode")
+      );
+      modeSelect.classList.add("schema-sheet__mode");
+      head.appendChild(modeSelect);
+
+      if (schema.sheets.length > 1) {
+        const removeSheet = element("button", "icon-button", "×");
+        removeSheet.type = "button";
+        removeSheet.setAttribute("data-action", "delete-sheet");
+        removeSheet.setAttribute("data-sheet-index", sheetIndex);
+        removeSheet.setAttribute("aria-label", `Delete ${sheet.name}`);
+        head.appendChild(removeSheet);
+      }
+      section.appendChild(head);
+
+      const scroll = element("div", "table-scroll");
+      const table = element("table", "schema-table");
+      const thead = element("thead");
+      const headRow = element("tr");
+      ["Header", "Key", "Type", "Source", "Mapping", "Required", ""].forEach((label) => {
+        headRow.appendChild(element("th", null, label));
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
+      const tbody = element("tbody");
+      sheet.columns.forEach((column, columnIndex) => {
+        const row = element("tr");
+        row.setAttribute("data-schema-column", columnIndex);
+
+        const headerCell = element("td");
+        headerCell.appendChild(inputField(column.header, {
+          ...binding(sheetIndex, columnIndex, "header"),
+          "aria-label": "Column header"
+        }));
+        row.appendChild(headerCell);
+
+        const keyCell = element("td");
+        keyCell.appendChild(inputField(column.key, {
+          ...binding(sheetIndex, columnIndex, "key"),
+          "aria-label": "Column key",
+          pattern: "[a-z0-9_]+"
+        }));
+        row.appendChild(keyCell);
+
+        const typeCell = element("td");
+        typeCell.appendChild(selectField(
+          column.type,
+          [
+            ["text", "Text"],
+            ["integer", "Integer"],
+            ["decimal", "Decimal"],
+            ["date", "Date"],
+            ["boolean", "Boolean"]
+          ],
+          binding(sheetIndex, columnIndex, "type")
+        ));
+        row.appendChild(typeCell);
+
+        const sourceCell = element("td");
+        sourceCell.appendChild(selectField(
+          column.source.kind,
+          [
+            ["field", "Field"],
+            ["table_column", "Table column"],
+            ["constant", "Constant"],
+            ["blank", "Blank"]
+          ],
+          binding(sheetIndex, columnIndex, "source.kind")
+        ));
+        row.appendChild(sourceCell);
+
+        const detailCell = element("td");
+        detailCell.appendChild(renderSourceDetail(sheetIndex, columnIndex, column));
+        row.appendChild(detailCell);
+
+        const requiredCell = element("td");
+        const required = document.createElement("input");
+        required.type = "checkbox";
+        required.checked = Boolean(column.required);
+        required.setAttribute("data-sheet-index", sheetIndex);
+        required.setAttribute("data-column-index", columnIndex);
+        required.setAttribute("data-bind", "required");
+        required.setAttribute("aria-label", "Required column");
+        requiredCell.appendChild(required);
+        row.appendChild(requiredCell);
+
+        const actions = element("td", "schema-row-actions");
+        const up = element("button", "icon-button", "↑");
+        up.type = "button";
+        up.setAttribute("data-action", "move-column-up");
+        up.setAttribute("data-sheet-index", sheetIndex);
+        up.setAttribute("data-column-index", columnIndex);
+        up.setAttribute("aria-label", "Move column up");
+        up.disabled = columnIndex === 0;
+        actions.appendChild(up);
+
+        const down = element("button", "icon-button", "↓");
+        down.type = "button";
+        down.setAttribute("data-action", "move-column-down");
+        down.setAttribute("data-sheet-index", sheetIndex);
+        down.setAttribute("data-column-index", columnIndex);
+        down.setAttribute("aria-label", "Move column down");
+        down.disabled = columnIndex === sheet.columns.length - 1;
+        actions.appendChild(down);
+
+        if (sheet.columns.length > 1) {
+          const remove = element("button", "icon-button", "×");
+          remove.type = "button";
+          remove.setAttribute("data-action", "delete-column");
+          remove.setAttribute("data-sheet-index", sheetIndex);
+          remove.setAttribute("data-column-index", columnIndex);
+          remove.setAttribute("aria-label", "Delete column");
+          actions.appendChild(remove);
+        }
+        row.appendChild(actions);
+        tbody.appendChild(row);
+      });
+      table.appendChild(tbody);
+      scroll.appendChild(table);
+      section.appendChild(scroll);
+
+      const addColumn = element("button", "btn btn--light btn--small", "Add column");
+      addColumn.type = "button";
+      addColumn.setAttribute("data-action", "add-column");
+      addColumn.setAttribute("data-sheet-index", sheetIndex);
+      section.appendChild(addColumn);
+      editor.appendChild(section);
+    });
+  }
+
+  function renderSummary() {
+    if (!summary) return;
+    summary.replaceChildren();
+    if (!schema) {
+      summary.appendChild(element("p", "muted", "Save a schema to validate the extracted values."));
+      return;
+    }
+    const counts = reportSummary || { records: 0, errors: 0, warnings: 0 };
+    const chips = element("div", "validation-chips");
+    chips.appendChild(element("span", "validation-chip", `${counts.records} row${counts.records === 1 ? "" : "s"}`));
+    chips.appendChild(element(
+      "span",
+      `validation-chip validation-chip--${counts.errors ? "error" : "ok"}`,
+      `${counts.errors} error${counts.errors === 1 ? "" : "s"}`
+    ));
+    chips.appendChild(element(
+      "span",
+      `validation-chip validation-chip--${counts.warnings ? "warn" : "ok"}`,
+      `${counts.warnings} warning${counts.warnings === 1 ? "" : "s"}`
+    ));
+    summary.appendChild(chips);
+
+    if (issues.length) {
+      const list = element("ul", "validation-list");
+      issues.slice(0, 12).forEach((issue) => {
+        const item = element("li");
+        item.className = issue.severity === "error" ? "is-error" : "is-warning";
+        const location = issue.row ? `${issue.sheet} · row ${issue.row}` : issue.sheet;
+        item.appendChild(element("strong", null, `${location} · ${issue.column_header || "Record"}`));
+        item.appendChild(element("span", null, issue.message));
+        list.appendChild(item);
+      });
+      if (issues.length > 12) {
+        list.appendChild(element("li", "muted", `…and ${issues.length - 12} more.`));
+      }
+      summary.appendChild(list);
+    } else if (counts.records) {
+      summary.appendChild(element("p", "muted", "No review flags. The workbook is ready to export."));
+    }
+  }
+
+  function renderPreview() {
+    if (!preview) return;
+    preview.replaceChildren();
+    if (!schema) return;
+    let hasRows = false;
+
+    schema.sheets.forEach((sheet) => {
+      const sheetRecords = records.filter((record) => record.sheet === sheet.name);
+      const section = element("section", "preview-sheet");
+      const head = element("div", "preview-sheet__head");
+      head.appendChild(element("h3", null, sheet.name));
+      head.appendChild(element("span", "section-meta", `${sheetRecords.length} row${sheetRecords.length === 1 ? "" : "s"}`));
+      section.appendChild(head);
+
+      if (!sheetRecords.length) {
+        section.appendChild(element("p", "muted", "No rows for this sheet yet."));
+        preview.appendChild(section);
+        return;
+      }
+      hasRows = true;
+
+      const scroll = element("div", "table-scroll");
+      const table = element("table", "preview-table");
+      const thead = element("thead");
+      const headRow = element("tr");
+      sheet.columns.forEach((column) => headRow.appendChild(element("th", null, column.header)));
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+      const tbody = element("tbody");
+      sheetRecords.forEach((record) => {
+        const row = element("tr");
+        sheet.columns.forEach((column) => {
+          const cell = record.cells[column.key] || {};
+          const value = cell.value === null || cell.value === undefined ? "" : String(cell.value);
+          const display = value || (cell.raw_value ? String(cell.raw_value) : "—");
+          const cellNode = element("td", value ? "" : "preview-empty", display);
+          if (cell.source_page && Array.isArray(cell.bbox) && cell.bbox.length === 4) {
+            cellNode.classList.add("preview-sourceable");
+            cellNode.setAttribute("data-preview-source", "");
+            cellNode.setAttribute("data-source-page", String(cell.source_page));
+            cellNode.setAttribute("data-source-bbox", cell.bbox.join(","));
+            cellNode.title = "Show this value on the page";
+          }
+          const flags = cell.flags || [];
+          if (flags.includes("low_confidence") || (cell.confidence !== null && cell.confidence < lowConfidence)) {
+            cellNode.classList.add("preview-low");
+          }
+          if (flags.includes("duplicate_value") || flags.includes("invalid_type")) {
+            cellNode.classList.add("preview-error");
+          }
+          row.appendChild(cellNode);
+        });
+        tbody.appendChild(row);
+      });
+      table.appendChild(tbody);
+      scroll.appendChild(table);
+      section.appendChild(scroll);
+      preview.appendChild(section);
+    });
+
+    if (!hasRows && schema.sheets.length) {
+      preview.appendChild(element("p", "muted", "The current schema produced no rows."));
+    }
+  }
+
+  function applyPayload(payload) {
+    if (payload.schema) {
+      schema = payload.schema;
+    } else if (!schema) {
+      schema = fallbackSchema();
+    }
+    availableFields = payload.available_fields || [];
+    availableTables = payload.available_tables || [];
+    records = payload.records || [];
+    issues = payload.issues || [];
+    reportSummary = payload.summary || null;
+    renderSchema();
+    renderSummary();
+    renderPreview();
+  }
+
+  async function readJson(response) {
+    try {
+      return await response.json();
+    } catch (error) {
+      return { error: "The server returned an invalid response." };
+    }
+  }
+
+  async function refreshValidation(showErrors) {
+    try {
+      const response = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/validate`, {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      const payload = await readJson(response);
+      if (!response.ok) throw new Error(payload.error || "Could not load the schema.");
+      applyPayload(payload);
+      setNote(schema ? "Schema loaded." : "No schema saved yet.");
+    } catch (error) {
+      if (editor) {
+        editor.replaceChildren(element("p", "muted", error.message || "Could not load the review data."));
+      }
+      if (showErrors) showToast(error.message || "Could not load the review data.", "error");
+    }
+  }
+
+  async function saveSchema(options) {
+    const silent = options && options.silent;
+    if (!schema) {
+      showToast("Add a sheet before saving the schema.", "error");
+      return false;
+    }
+    try {
+      const response = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/schema`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ schema })
+      });
+      const payload = await readJson(response);
+      if (!response.ok) {
+        showToast(payload.error || "The schema could not be saved.", "error");
+        if (payload.details) showToast(payload.details, "error");
+        return false;
+      }
+      applyPayload(payload);
+      setNote("Schema saved and preview refreshed.");
+      if (!silent) showToast("Schema saved and preview refreshed.");
+      return true;
+    } catch (error) {
+      showToast(error.message || "The schema could not be saved.", "error");
+      return false;
+    }
+  }
+
+  function collectEdits() {
+    const fields = [];
+    root.querySelectorAll("[data-field-row]").forEach((row) => {
+      const input = row.querySelector("[data-field-input]");
+      if (!input) return;
+      fields.push({
+        page: Number(row.getAttribute("data-field-page")),
+        key: row.getAttribute("data-field-key"),
+        value: input.value
+      });
+    });
+
+    const cells = [];
+    root.querySelectorAll("[data-table-editor]").forEach((table) => {
+      table.querySelectorAll("[data-table-cell]").forEach((input) => {
+        cells.push({
+          page: Number(table.getAttribute("data-table-page")),
+          table_id: table.getAttribute("data-table-id"),
+          row: Number(input.getAttribute("data-row")),
+          column: Number(input.getAttribute("data-column")),
+          text: input.value
+        });
+      });
+    });
+    return { fields, cells };
+  }
+
+  async function saveRecords() {
+    const edits = collectEdits();
+    if (!edits.fields.length && !edits.cells.length) {
+      showToast("There are no extracted values to save.");
+      return;
+    }
+    if (saveNote) saveNote.textContent = "Saving…";
+    try {
+      const response = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/records`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(edits)
+      });
+      const payload = await readJson(response);
+      if (!response.ok) {
+        showToast(payload.error || "Corrections could not be saved.", "error");
+        if (saveNote) saveNote.textContent = "Corrections were not saved.";
+        return;
+      }
+      applyPayload(payload);
+      if (saveNote) saveNote.textContent = "Corrections saved on this device.";
+      showToast("Corrections saved.");
+    } catch (error) {
+      if (saveNote) saveNote.textContent = "Corrections were not saved.";
+      showToast(error.message || "Corrections could not be saved.", "error");
+    }
+  }
+
+  async function exportWorkbook() {
+    if (!schema) {
+      showToast("Save a schema before exporting.", "error");
+      return;
+    }
+    const saved = await saveSchema({ silent: true });
+    if (!saved) return;
+    showToast("Preparing the workbook…");
+    window.location.assign(`/api/jobs/${encodeURIComponent(jobId)}/export.xlsx`);
+  }
+
+  async function refreshTemplates() {
+    if (!templateSelect) return;
+    try {
+      const response = await apiFetch("/api/templates", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      const payload = await readJson(response);
+      if (!response.ok) return;
+
+      let matches = new Map();
+      try {
+        const matchResponse = await apiFetch(
+          `/api/jobs/${encodeURIComponent(jobId)}/templates/match`,
+          { headers: { Accept: "application/json" }, cache: "no-store" }
+        );
+        if (matchResponse.ok) {
+          const matchPayload = await readJson(matchResponse);
+          matches = new Map(
+            (matchPayload.matches || []).map((match) => [match.template_id, match])
+          );
+        }
+      } catch (error) {
+        /* Matching is a recommendation; the template list still works. */
+      }
+
+      const list = payload.templates || [];
+      templates = new Map(list.map((template) => [template.id, template]));
+      const ordered = [...list].sort((left, right) => {
+        const leftMatch = matches.get(left.id);
+        const rightMatch = matches.get(right.id);
+        if (leftMatch && rightMatch) return rightMatch.score - leftMatch.score;
+        if (leftMatch) return -1;
+        if (rightMatch) return 1;
+        return left.name.localeCompare(right.name);
+      });
+
+      templateSelect.replaceChildren();
+      const emptyOption = document.createElement("option");
+      emptyOption.value = "";
+      emptyOption.textContent = matches.size ? "Load suggested template…" : "Load template…";
+      templateSelect.appendChild(emptyOption);
+      ordered.forEach((template) => {
+        const option = document.createElement("option");
+        option.value = template.id;
+        option.textContent = matches.has(template.id)
+          ? `${template.name} · suggested`
+          : template.name;
+        templateSelect.appendChild(option);
+      });
+
+      if (templateHint) {
+        if (matches.size) {
+          templateHint.hidden = false;
+          templateHint.textContent = `${matches.size} saved template${matches.size === 1 ? "" : "s"} match this document's fields and tables.`;
+        } else {
+          templateHint.hidden = true;
+          templateHint.textContent = "";
+        }
+      }
+    } catch (error) {
+      /* Templates are optional on this page. */
+    }
+  }
+
+  async function loadTemplate() {
+    if (!templateSelect) return;
+    const template = templates.get(templateSelect.value);
+    if (!template) {
+      showToast("Choose a saved template first.");
+      return;
+    }
+    schema = clone(template.schema);
+    markDirty();
+    renderSchema();
+    renderPreview();
+    const saved = await saveSchema({ silent: true });
+    if (saved) showToast(`Loaded the “${template.name}” template.`);
+  }
+
+  async function saveAsTemplate() {
+    if (!schema) {
+      showToast("Save a schema before creating a template.", "error");
+      return;
+    }
+    const name = window.prompt("Template name", `${root.querySelector(".detail-title")?.textContent || "Schema"} schema`);
+    if (name === null) return;
+    if (!name.trim()) {
+      showToast("Template name is required.", "error");
+      return;
+    }
+    try {
+      const response = await apiFetch("/api/templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ name: name.trim(), schema })
+      });
+      const payload = await readJson(response);
+      if (!response.ok) {
+        showToast(payload.error || "The template could not be saved.", "error");
+        return;
+      }
+      await refreshTemplates();
+      showToast("Template saved.");
+    } catch (error) {
+      showToast(error.message || "The template could not be saved.", "error");
+    }
+  }
+
+  function setPath(target, path, value) {
+    const parts = path.split(".");
+    let node = target;
+    for (let index = 0; index < parts.length - 1; index += 1) {
+      const part = parts[index];
+      if (node[part] === undefined || node[part] === null) {
+        node[part] = {};
+      }
+      node = node[part];
+    }
+    node[parts[parts.length - 1]] = value;
+  }
+
+  function handleBinding(event) {
+    const target = event.target.closest("[data-bind]");
+    if (!target || !editor.contains(target)) return;
+    const sheetIndex = Number(target.getAttribute("data-sheet-index"));
+    const columnIndex = target.hasAttribute("data-column-index")
+      ? Number(target.getAttribute("data-column-index"))
+      : null;
+    const sheet = schema && schema.sheets ? schema.sheets[sheetIndex] : null;
+    if (!sheet) return;
+    const column = columnIndex === null ? null : sheet.columns[columnIndex];
+    if (!column && columnIndex !== null) return;
+
+    const value = target.type === "checkbox" ? target.checked : target.value;
+    const path = target.getAttribute("data-bind");
+    const holder = column || sheet;
+    const previousKind = column ? column.source.kind : null;
+    setPath(holder, path, value);
+
+    if (path === "source.kind" && column) {
+      column.source = sourceFor(value);
+      markDirty();
+      renderSchema();
+      return;
+    }
+    if (path === "source.table_id" && column) {
+      const table = availableTables.find((item) => item.table_id === value);
+      column.source.header = table && table.headers.length ? table.headers[0] : "";
+      markDirty();
+      renderSchema();
+      return;
+    }
+    if (path === "name" && !String(value).trim()) {
+      target.classList.add("is-invalid");
+    } else {
+      target.classList.remove("is-invalid");
+    }
+    if (previousKind !== null && path !== "source.kind") {
+      /* Text edits keep focus; no re-render is needed. */
+    }
+    markDirty();
+  }
+
+  function handleAction(event) {
+    const button = event.target.closest("[data-action]");
+    if (!button || !editor.contains(button)) return;
+    const action = button.getAttribute("data-action");
+    const sheetIndex = Number(button.getAttribute("data-sheet-index"));
+    const columnIndex = button.hasAttribute("data-column-index")
+      ? Number(button.getAttribute("data-column-index"))
+      : null;
+    if (!schema || !schema.sheets[sheetIndex]) return;
+    const sheet = schema.sheets[sheetIndex];
+
+    if (action === "add-column") {
+      const usedKeys = new Set(sheet.columns.map((column) => column.key));
+      const usedHeaders = new Set(sheet.columns.map((column) => column.header.trim().toLowerCase()));
+      sheet.columns.push(newColumn(usedKeys, usedHeaders, "blank"));
+    } else if (action === "delete-column" && columnIndex !== null && sheet.columns.length > 1) {
+      sheet.columns.splice(columnIndex, 1);
+    } else if (action === "move-column-up" && columnIndex !== null && columnIndex > 0) {
+      [sheet.columns[columnIndex - 1], sheet.columns[columnIndex]] = [sheet.columns[columnIndex], sheet.columns[columnIndex - 1]];
+    } else if (action === "move-column-down" && columnIndex !== null && columnIndex < sheet.columns.length - 1) {
+      [sheet.columns[columnIndex + 1], sheet.columns[columnIndex]] = [sheet.columns[columnIndex], sheet.columns[columnIndex + 1]];
+    } else if (action === "delete-sheet" && schema.sheets.length > 1) {
+      schema.sheets.splice(sheetIndex, 1);
+    } else {
+      return;
+    }
+    markDirty();
+    renderSchema();
+  }
+
+  function addSheet() {
+    if (!schema) schema = fallbackSchema();
+    const usedNames = new Set(schema.sheets.map((sheet) => sheet.name.trim().toLowerCase()));
+    let name = `Sheet ${schema.sheets.length + 1}`;
+    let counter = 2;
+    while (usedNames.has(name.toLowerCase())) {
+      name = `Sheet ${schema.sheets.length + counter}`;
+      counter += 1;
+    }
+    schema.sheets.push({
+      name,
+      record_mode: "document",
+      columns: [
+        ...systemColumns(),
+        newColumn(new Set(["source_file", "source_page"]), new Set(["source file", "source page"]), "blank")
+      ]
+    });
+    markDirty();
+    renderSchema();
+  }
+
+  const pagePanels = Array.from(root.querySelectorAll("[data-review-page-panel]"));
+  const pageButtons = Array.from(root.querySelectorAll("[data-review-page-select]"));
+
+  function selectPage(number) {
+    pagePanels.forEach((panel) => {
+      panel.classList.toggle("is-active", panel.getAttribute("data-review-page-panel") === number);
+    });
+    pageButtons.forEach((button) => {
+      const active = button.getAttribute("data-review-page-select") === number;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    pagePanels.forEach((panel) => {
+      const highlight = panel.querySelector("[data-review-highlight]");
+      if (highlight) highlight.hidden = true;
+    });
+  }
+
+  function drawHighlight(pageNumber, bbox) {
+    const panel = root.querySelector(`[data-review-page-panel="${pageNumber}"]`);
+    if (!panel) return;
+    const canvas = panel.querySelector("[data-review-canvas]");
+    const image = panel.querySelector("[data-review-page-image]");
+    const highlight = panel.querySelector("[data-review-highlight]");
+    if (!canvas || !image || !highlight || !bbox) return;
+
+    const apply = () => {
+      const canvasRect = canvas.getBoundingClientRect();
+      const imageRect = image.getBoundingClientRect();
+      const pageWidth = Number(canvas.getAttribute("data-page-width")) || image.naturalWidth || 1;
+      const pageHeight = Number(canvas.getAttribute("data-page-height")) || image.naturalHeight || 1;
+      const scaleX = imageRect.width / pageWidth;
+      const scaleY = imageRect.height / pageHeight;
+      highlight.style.left = `${imageRect.left - canvasRect.left + bbox[0] * scaleX}px`;
+      highlight.style.top = `${imageRect.top - canvasRect.top + bbox[1] * scaleY}px`;
+      highlight.style.width = `${Math.max(2, (bbox[2] - bbox[0]) * scaleX)}px`;
+      highlight.style.height = `${Math.max(2, (bbox[3] - bbox[1]) * scaleY)}px`;
+      highlight.hidden = false;
+      highlight.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    };
+
+    if (image.complete && image.naturalWidth) {
+      window.requestAnimationFrame(apply);
+    } else {
+      image.addEventListener("load", () => window.requestAnimationFrame(apply), { once: true });
+    }
+  }
+
+  root.addEventListener("click", (event) => {
+    const sourceButton = event.target.closest("[data-show-source], [data-preview-source]");
+    if (sourceButton) {
+      const pageNumber = sourceButton.getAttribute("data-source-page");
+      const bbox = (sourceButton.getAttribute("data-source-bbox") || "")
+        .split(",")
+        .map((part) => Number(part));
+      if (bbox.length === 4 && bbox.every((value) => Number.isFinite(value))) {
+        selectPage(pageNumber);
+        drawHighlight(pageNumber, bbox);
+      }
+      return;
+    }
+    if (event.target.closest("[data-save-records]")) {
+      const form = event.target.closest("form");
+      if (!form) saveRecords();
+    }
+    if (event.target.closest("[data-save-schema]")) {
+      saveSchema();
+    }
+    if (event.target.closest("[data-export-workbook]")) {
+      exportWorkbook();
+    }
+    if (event.target.closest("[data-load-template]")) {
+      loadTemplate();
+    }
+    if (event.target.closest("[data-save-template]")) {
+      saveAsTemplate();
+    }
+    if (event.target.closest("[data-add-sheet]")) {
+      addSheet();
+    }
+  });
+
+  pageButtons.forEach((button) => {
+    button.addEventListener("click", () => selectPage(button.getAttribute("data-review-page-select")));
+  });
+
+  document.querySelectorAll("[data-field-editor]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      saveRecords();
+    });
+  });
+
+  if (editor) {
+    editor.addEventListener("input", handleBinding);
+    editor.addEventListener("change", handleBinding);
+    editor.addEventListener("click", handleAction);
+  }
+
+  refreshTemplates();
+  refreshValidation(true);
+})();

@@ -13,7 +13,7 @@ from routes import api_bp, pages_bp
 from services.formatting import confidence_label, format_created, status_meta
 from services.storage import ensure_data_dirs
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.4.0"
 
 
 def create_app(test_config: dict | None = None) -> Flask:
@@ -32,6 +32,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         OCR_TIMEOUT=settings.ocr_timeout,
         MAX_PAGES=settings.max_pages,
         LOW_CONFIDENCE_THRESHOLD=settings.low_confidence_threshold,
+        CLASSIFICATION_CONFIDENCE_THRESHOLD=(
+            settings.classification_confidence_threshold
+        ),
+        CLASSIFIER_MODEL_PATH=settings.classifier_model_path,
         TESSERACT_CMD=settings.tesseract_cmd,
     )
     if test_config:

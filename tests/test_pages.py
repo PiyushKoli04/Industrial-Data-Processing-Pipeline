@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.phase2_fixtures import make_result, seed_result
+
 
 def test_home_page(client):
     response = client.get("/")
@@ -32,6 +34,9 @@ def test_settings_page(client):
     html = response.get_data(as_text=True)
     assert "Offline" in html
     assert "Tesseract" in html
+    assert "Statistical classifier" in html
+    assert "Rules baseline" in html
+    assert "verified labels" in html
 
 
 def test_job_detail_page(client):
@@ -46,6 +51,41 @@ def test_job_detail_not_found(client):
     response = client.get("/jobs/missing")
     assert response.status_code == 404
     assert "Page not found" in response.get_data(as_text=True)
+
+
+def test_review_page_shows_fields_tables_and_schema_editor(client, app):
+    result = make_result()
+    seed_result(app, result)
+
+    response = client.get(f"/jobs/{result.job_id}/review")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Review workspace" in html
+    assert "Field corrections" in html
+    assert "Table corrections" in html
+    assert "Schema editor" in html
+    assert "Export Excel" in html
+    assert "0042" in html
+    assert 'type="date"' in html
+    assert 'value="2026-04-12"' in html
+    assert 'type="number"' in html
+    assert 'step="any"' in html
+    assert "data-review-page" in html
+    assert "/static/js/review.js" in html
+
+
+def test_review_page_redirects_without_a_result(client):
+    response = client.get("/jobs/" + "a" * 32 + "/review")
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/jobs/" + "a" * 32)
+
+
+def test_job_detail_links_to_review_when_result_exists(client, app):
+    result = make_result()
+    seed_result(app, result)
+    response = client.get(f"/jobs/{result.job_id}")
+    assert response.status_code == 200
+    assert f"/jobs/{result.job_id}/review" in response.get_data(as_text=True)
 
 
 def test_page_not_found(client):

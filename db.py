@@ -248,3 +248,35 @@ def list_templates() -> list[dict[str, Any]]:
         .execute("SELECT * FROM templates ORDER BY created_at DESC, name ASC")
         .fetchall()
     )
+
+
+def create_template(template_id: str, name: str, schema_json: str) -> dict[str, Any]:
+    now = _now()
+    db = get_db()
+    db.execute(
+        """
+        INSERT INTO templates (id, name, schema_json, created_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        (template_id, name, schema_json, now),
+    )
+    db.commit()
+    row = db.execute(
+        "SELECT * FROM templates WHERE id = ?", (template_id,)
+    ).fetchone()
+    if row is None:  # pragma: no cover - defensive
+        raise RuntimeError("template was not created")
+    return dict(row)
+
+
+def get_template(template_id: str) -> dict[str, Any] | None:
+    row = get_db().execute(
+        "SELECT * FROM templates WHERE id = ?", (template_id,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def delete_template(template_id: str) -> bool:
+    cursor = get_db().execute("DELETE FROM templates WHERE id = ?", (template_id,))
+    get_db().commit()
+    return cursor.rowcount > 0

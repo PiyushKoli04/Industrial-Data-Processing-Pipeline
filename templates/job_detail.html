@@ -22,8 +22,20 @@
         <svg class="icon{% if job.status == 'processing' %} icon--spin{% endif %}" aria-hidden="true"><use href="#i-{{ meta.icon }}"></use></svg>
         {{ meta.label }}
       </span>
+      {% if result and document_type %}
+        <span class="status-chip status-chip--{{ document_type.tone }}" title="Detected document type">
+          <svg class="icon" aria-hidden="true"><use href="#i-{{ document_type.icon }}"></use></svg>
+          {{ document_type.label }}{% if document_type.confidence_pct is not none %} · {{ document_type.confidence_pct }}%{% endif %}
+        </span>
+      {% endif %}
       {% if job.is_sample %}
         <span class="sample-badge">Sample</span>
+      {% endif %}
+      {% if result and job.status in ('review', 'exported') %}
+        <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
+          <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+          Review &amp; export
+        </a>
       {% endif %}
     </div>
   </header>
@@ -124,9 +136,15 @@
             <div><dt>Status</dt><dd>{{ meta.label }}</dd></div>
           </dl>
           <div class="phase-note phase-note--lilac">
-            <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span>
-            <p>Text extraction is complete. Field extraction, the review grid and Excel export arrive in Phase 2.</p>
+            <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg></span>
+            <p>Fields and tables are extracted locally. Open the review workspace to correct values, map columns and export the workbook.</p>
           </div>
+          {% if result and job.status in ('review', 'exported') %}
+            <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+              Review &amp; export
+            </a>
+          {% endif %}
           <a class="btn btn--light" href="{{ url_for('pages.home') }}">
             <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
             Back to documents

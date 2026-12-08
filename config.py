@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     ocr_timeout: int = 120
     max_pages: int = 100
     low_confidence_threshold: float = 0.75
+    classification_confidence_threshold: float = 0.55
+    classifier_model_path: str = ""
     tesseract_cmd: str = ""
 
 

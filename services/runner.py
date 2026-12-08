@@ -15,7 +15,10 @@ from db import (
     recover_pending_jobs,
     update_job_record,
 )
-from schemas import DocumentResult, PageResult, Word
+from schemas import DocumentResult, DocumentType, PageResult, Word
+from services.classifier import load_classifier
+from services.classification import CONTENT_DOCUMENT_TYPES, classify_pages
+from services.extraction import extract_page
 from services.ingestion import (
     IngestionError,
     iter_document_pages,
@@ -23,6 +26,8 @@ from services.ingestion import (
     validate_document_file,
 )
 from services.ocr import OcrError, OcrUnavailableError, get_engine
+from services.profiles import apply_profile
+from services.schema_builder import suggest_schema
 from services.storage import safe_job_dir, safe_join
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docu-sheet-worker")
@@ -79,6 +84,33 @@ def _write_json(path: Path, payload: Any) -> None:
         encoding="utf-8",
     )
     temporary.replace(path)
+
+
+def _document_type(app: Flask, pages: list[PageResult]) -> DocumentType:
+    """Use an explicitly configured trained model, then fall back to rules."""
+    model_path = (app.config.get("CLASSIFIER_MODEL_PATH") or "").strip()
+    if model_path:
+        try:
+            bundle = load_classifier(model_path)
+            prediction = bundle.predict(
+                "\n".join(page.text for page in pages),
+                threshold=float(app.config["CLASSIFICATION_CONFIDENCE_THRESHOLD"]),
+            )
+            if prediction.label in CONTENT_DOCUMENT_TYPES:
+                return prediction
+        except Exception as exc:  # noqa: BLE001 - optional model must not fail a job
+            app.logger.warning(
+                "The statistical classifier could not be used (%s); "
+                "falling back to the rules baseline.",
+                type(exc).__name__,
+            )
+
+    return classify_pages(
+        pages,
+        confidence_threshold=float(
+            app.config["CLASSIFICATION_CONFIDENCE_THRESHOLD"]
+        ),
+    )
 
 
 def process_job(app: Flask, job_id: str) -> None:
@@ -146,6 +178,23 @@ def process_job(app: Flask, job_id: str) -> None:
             save_page_png(page.image, thumb_path, max_width=480)
 
             words = [Word(**word) for word in page.words]
+            extraction = None
+            try:
+                extraction = extract_page(
+                    page.image,
+                    words,
+                    page.page_number,
+                    low_confidence_threshold=float(
+                        app.config["LOW_CONFIDENCE_THRESHOLD"]
+                    ),
+                )
+            except Exception:  # pragma: no cover - extraction must not lose OCR
+                app.logger.exception(
+                    "Field/table extraction failed for job %s page %s",
+                    job_id,
+                    page.page_number,
+                )
+
             page_results.append(
                 PageResult(
                     page_number=page.page_number,
@@ -153,6 +202,8 @@ def process_job(app: Flask, job_id: str) -> None:
                     height=page.height,
                     text=page.text,
                     words=words,
+                    fields=extraction.fields if extraction else [],
+                    tables=extraction.tables if extraction else [],
                 )
             )
             page_meta.append(
@@ -166,6 +217,8 @@ def process_job(app: Flask, job_id: str) -> None:
                     "preprocessing": page.preprocessing,
                     "word_count": page.word_count,
                     "confidence": page.confidence,
+                    "field_count": len(extraction.fields) if extraction else 0,
+                    "table_count": len(extraction.tables) if extraction else 0,
                 }
             )
 
@@ -180,9 +233,12 @@ def process_job(app: Flask, job_id: str) -> None:
         result = DocumentResult(
             job_id=job_id,
             file_name=job["file_name"],
+            document_type=_document_type(app, page_results),
             pages=page_results,
             review_required=True,
         )
+        apply_profile(result)
+        result.proposed_schema = suggest_schema(result)
         confidence = _confidence(page_results)
 
         update_job_record(connection, job_id, progress=92)

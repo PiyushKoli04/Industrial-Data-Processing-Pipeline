@@ -7,7 +7,7 @@
     <div>
       <p class="eyebrow">Local configuration</p>
       <h1>Settings</h1>
-      <p class="page-intro">A read-only view of this Phase 1 build. Editable settings and schema templates arrive in later phases.</p>
+      <p class="page-intro">A read-only view of this local build. Editable settings arrive in a later phase.</p>
     </div>
   </header>
 
@@ -28,6 +28,8 @@
       <dl class="info-list">
         <div><dt>Render DPI</dt><dd>{{ settings.ocr_dpi }}</dd></div>
         <div><dt>Language</dt><dd>{{ settings.ocr_language }}</dd></div>
+        <div><dt>Type detection</dt><dd>Rules baseline · below {{ (settings.classification_confidence_threshold * 100)|round|int }}% is unknown</dd></div>
+        <div><dt>Statistical classifier</dt><dd>{{ settings.classifier_status }}</dd></div>
         <div><dt>Executable</dt><dd class="info-list__path">{{ settings.ocr_path }}</dd></div>
       </dl>
     </section>

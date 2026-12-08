@@ -7,9 +7,9 @@
     <div>
       <p class="eyebrow">Reusable structures</p>
       <h1>Templates</h1>
-      <p class="page-intro">Save a column layout once and reuse it on similar documents.</p>
+      <p class="page-intro">Save a column layout once and load it from any document review.</p>
     </div>
-    <button class="btn btn--dark" type="button" data-toast="The template editor arrives in Phase 2.">
+    <button class="btn btn--dark" type="button" data-new-template>
       <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
       New template
     </button>
@@ -24,19 +24,87 @@
           </span>
           <div>
             <h2>{{ template.name }}</h2>
-            <p>{{ template.column_count }} column{% if template.column_count != 1 %}s{% endif %} · saved {{ template.created_label }}</p>
+            <p>
+              {{ template.sheet_count }} sheet{% if template.sheet_count != 1 %}s{% endif %}
+              · {{ template.column_count }} column{% if template.column_count != 1 %}s{% endif %}
+              · saved {{ template.created_label }}
+            </p>
+            <p class="template-card__hint">Open a document review to load this schema, then save it onto that document.</p>
           </div>
-          <span class="template-card__badge">Saved</span>
+          <button
+            class="icon-button template-card__delete"
+            type="button"
+            data-delete-template="{{ template.id }}"
+            data-template-name="{{ template.name }}"
+            aria-label="Delete {{ template.name }}"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
         </article>
       {% endfor %}
     </div>
   {% else %}
-    {% set empty_icon = 'templates' %}
-    {% set empty_title = 'No templates yet' %}
-    {% set empty_copy = 'Save a review layout as a template to reuse it across receipts, invoices and mark sheets.' %}
-    {% set empty_action = 'Create a template' %}
-    {% set empty_toast = 'The template editor arrives in Phase 2.' %}
-    {% include "partials/empty_state.html" %}
+    <div class="empty-panel">
+      <span class="empty-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-templates"></use></svg></span>
+      <h3>No templates yet</h3>
+      <p>Save a review layout as a template to reuse it across receipts, invoices and mark sheets.</p>
+      <button class="btn btn--dark" type="button" data-new-template>Create a template</button>
+    </div>
   {% endif %}
 </div>
+
+<dialog class="dialog" id="template-dialog" aria-labelledby="template-dialog-title">
+  <form data-template-form>
+    <div class="dialog__head">
+      <div>
+        <p class="eyebrow">Reusable schema</p>
+        <h2 id="template-dialog-title">New template</h2>
+      </div>
+      <button class="icon-button" type="button" data-close-template-dialog aria-label="Close template editor">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+      </button>
+    </div>
+    <div class="form-grid">
+      <label class="form-field">
+        <span>Template name</span>
+        <input name="name" type="text" maxlength="120" required placeholder="Invoice columns">
+      </label>
+      <label class="form-field">
+        <span>Sheet name</span>
+        <input name="sheet_name" type="text" maxlength="31" required
+               value="Extracted data" placeholder="Extracted data">
+      </label>
+      <label class="form-field">
+        <span>First column header</span>
+        <input name="header" type="text" maxlength="100" required
+               value="Invoice No" placeholder="Invoice No">
+      </label>
+      <label class="form-field">
+        <span>Column type</span>
+        <select name="type">
+          <option value="text">Text</option>
+          <option value="integer">Integer</option>
+          <option value="decimal">Decimal</option>
+          <option value="date">Date</option>
+          <option value="boolean">Boolean</option>
+        </select>
+      </label>
+    </div>
+    <p class="form-hint">
+      A new template starts with <strong>Source File</strong>, <strong>Source Page</strong> and one blank
+      column. Load it on a document review to map extracted fields and table columns.
+    </p>
+    <div class="dialog__actions">
+      <button class="btn btn--light" type="button" data-close-template-dialog>Cancel</button>
+      <button class="btn btn--dark" type="submit">
+        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+        Save template
+      </button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/templates.js') }}" defer></script>
 {% endblock %}

@@ -9,11 +9,16 @@ from datetime import date, datetime
 from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request, send_file
+from pydantic import ValidationError
+from werkzeug.utils import secure_filename
 
-from db import create_job, get_db, get_job, list_jobs
+from db import create_job, get_db, get_job, list_jobs, update_job
+from schemas import DocumentResult, OutputSchema
+from services.excel_generator import export_workbook
 from services.formatting import job_to_dict
 from services.ingestion import IngestionError, validate_document_file
 from services.ocr import find_tesseract
+from services.results import load_result, write_result
 from services.runner import enqueue_job
 from services.storage import (
     InvalidUploadError,
@@ -22,6 +27,15 @@ from services.storage import (
     safe_join,
     validate_upload_metadata,
 )
+from services.templates_store import (
+    TemplateError,
+    delete_schema_template,
+    get_saved_template,
+    list_saved_templates,
+    save_schema_template,
+)
+from services.template_matching import rank_templates
+from services.validation import CoercionError, normalise_field_value, validate_result
 
 bp = Blueprint("api", __name__, url_prefix="/api")
 
@@ -222,6 +236,312 @@ def _result_json(job: dict):
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def _load_document(job: dict) -> DocumentResult | None:
+    return load_result(current_app.config["DATA_DIR"], job)
+
+
+def _available_sources(result: DocumentResult) -> tuple[list[dict], list[dict]]:
+    fields: dict[str, dict] = {}
+    for page in result.pages:
+        for field_value in page.fields:
+            item = fields.setdefault(
+                field_value.key,
+                {
+                    "key": field_value.key,
+                    "label": field_value.label,
+                    "type": field_value.data_type,
+                    "pages": [],
+                },
+            )
+            if page.page_number not in item["pages"]:
+                item["pages"].append(page.page_number)
+
+    tables = []
+    for page in result.pages:
+        for table in page.tables:
+            tables.append(
+                {
+                    "table_id": table.table_id,
+                    "page": page.page_number,
+                    "headers": list(table.headers),
+                    "rows": len(table.rows),
+                }
+            )
+    return list(fields.values()), tables
+
+
+def _validation_payload(
+    result: DocumentResult,
+    schema: OutputSchema | None,
+) -> dict:
+    available_fields, available_tables = _available_sources(result)
+    payload = {
+        "job_id": result.job_id,
+        "file_name": result.file_name,
+        "schema": schema.model_dump(mode="json") if schema is not None else None,
+        "available_fields": available_fields,
+        "available_tables": available_tables,
+        "records": [],
+        "issues": [],
+        "summary": {
+            "records": 0,
+            "errors": 0,
+            "warnings": 0,
+            "review_required": bool(available_fields or available_tables),
+        },
+    }
+    if schema is None:
+        return payload
+
+    report = validate_result(
+        result,
+        schema,
+        low_confidence_threshold=float(
+            current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+        ),
+    )
+    payload.update(
+        {
+            "records": report.records,
+            "issues": report.issues,
+            "summary": report.summary(),
+        }
+    )
+    return payload
+
+
+def _error_json(message: str, status: int = 400, details: str | None = None):
+    body = {"error": message}
+    if details:
+        body["details"] = details
+    return jsonify(body), status
+
+
+@bp.put("/jobs/<job_id>/records")
+def update_records(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    if job["status"] in {"queued", "processing"}:
+        return _json_error("This job is still processing.", 409)
+
+    result = _load_document(job)
+    if result is None:
+        return _json_error("The extracted result is not available.", 409)
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _json_error("Send a JSON object with field or table edits.")
+    field_edits = payload.get("fields") or []
+    cell_edits = payload.get("cells") or []
+    if not isinstance(field_edits, list) or not isinstance(cell_edits, list):
+        return _json_error("Field and cell edits must be lists.")
+
+    pages = {page.page_number: page for page in result.pages}
+    tables = {
+        (page.page_number, table.table_id): table
+        for page in result.pages
+        for table in page.tables
+    }
+
+    try:
+        for edit in field_edits:
+            if not isinstance(edit, dict):
+                raise ValueError("Invalid field edit.")
+            page_number = int(edit.get("page") or 0)
+            key = str(edit.get("key") or "")
+            page = pages.get(page_number)
+            field_value = (
+                next((item for item in page.fields if item.key == key), None)
+                if page is not None
+                else None
+            )
+            if field_value is None:
+                raise ValueError(f"Field '{key}' was not found on page {page_number}.")
+            raw = edit.get("value")
+            if raw is None or str(raw).strip() == "":
+                field_value.value = None
+            else:
+                try:
+                    field_value.value = normalise_field_value(raw, field_value.data_type)
+                except CoercionError:
+                    field_value.value = str(raw).strip()
+            if "manually_edited" not in field_value.flags:
+                field_value.flags.append("manually_edited")
+
+        for edit in cell_edits:
+            if not isinstance(edit, dict):
+                raise ValueError("Invalid table cell edit.")
+            page_number = int(edit.get("page") or 0)
+            table_id = str(edit.get("table_id") or "")
+            table = tables.get((page_number, table_id))
+            if table is None:
+                raise ValueError(f"Table '{table_id}' was not found on page {page_number}.")
+            row_index = int(edit.get("row") if edit.get("row") is not None else -1)
+            column_index = int(edit.get("column") if edit.get("column") is not None else -1)
+            if not (0 <= row_index < len(table.rows)):
+                raise ValueError("Table row is outside the extracted table.")
+            row = table.rows[row_index]
+            if not (0 <= column_index < len(row.cells)):
+                raise ValueError("Table column is outside the extracted table.")
+            row.cells[column_index].text = str(edit.get("text") or "").strip()
+    except (TypeError, ValueError) as exc:
+        return _json_error(str(exc))
+
+    write_result(current_app.config["DATA_DIR"], job, result)
+    if job["status"] in {"review", "exported"}:
+        update_job(job_id, status="review")
+    return jsonify(_validation_payload(result, result.proposed_schema))
+
+
+@bp.get("/jobs/<job_id>/validate")
+def validate_job(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    result = _load_document(job)
+    if result is None:
+        return _json_error("The extracted result is not available.", 409)
+    return jsonify(_validation_payload(result, result.proposed_schema))
+
+
+@bp.post("/jobs/<job_id>/schema")
+def save_job_schema(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    result = _load_document(job)
+    if result is None:
+        return _json_error("The extracted result is not available.", 409)
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _json_error("Send a JSON object containing a schema.")
+    raw_schema = payload.get("schema", payload)
+    try:
+        schema = OutputSchema.model_validate(raw_schema)
+    except ValidationError as exc:
+        return _error_json("The output schema is invalid.", 400, str(exc))
+
+    result.proposed_schema = schema
+    write_result(current_app.config["DATA_DIR"], job, result)
+    if job["status"] == "exported":
+        update_job(job_id, status="review")
+    return jsonify(_validation_payload(result, schema))
+
+
+@bp.get("/jobs/<job_id>/export.xlsx")
+def export_job(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    result = _load_document(job)
+    if result is None:
+        return _json_error("The extracted result is not available.", 409)
+    schema = result.proposed_schema
+    if schema is None:
+        return _json_error("Save an output schema before exporting.", 409)
+
+    report = validate_result(
+        result,
+        schema,
+        low_confidence_threshold=float(
+            current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+        ),
+    )
+    report_payload = {
+        "records": report.records,
+        "issues": report.issues,
+        "summary": report.summary(),
+    }
+    export_path = Path(current_app.config["PATHS"]["exports"]) / f"{job_id}.xlsx"
+    try:
+        export_workbook(
+            export_path,
+            result,
+            schema,
+            report_payload,
+            low_confidence_threshold=float(
+                current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+            ),
+        )
+    except OSError:
+        return _json_error("The workbook could not be written.", 500)
+
+    update_job(job_id, status="exported")
+    base_name = secure_filename(Path(job["file_name"]).stem) or "docu-sheet"
+    response = send_file(
+        export_path,
+        as_attachment=True,
+        download_name=f"{base_name}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        conditional=True,
+        max_age=0,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bp.get("/templates")
+def templates_list():
+    templates = list_saved_templates()
+    return jsonify({"templates": templates, "count": len(templates)})
+
+
+@bp.get("/jobs/<job_id>/templates/match")
+def job_template_matches(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    result = _load_document(job)
+    if result is None:
+        return _json_error("The extracted result is not available.", 409)
+    matches = rank_templates(result, list_saved_templates())
+    return jsonify(
+        {
+            "matches": [match.as_dict() for match in matches],
+            "count": len(matches),
+        }
+    )
+
+
+@bp.get("/templates/<template_id>")
+def template_detail(template_id: str):
+    try:
+        template = get_saved_template(template_id)
+    except TemplateError as exc:
+        return _json_error(str(exc), 422)
+    if template is None:
+        return _json_error("Template not found.", 404)
+    return jsonify(template)
+
+
+@bp.post("/templates")
+def templates_create():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _json_error("Send a JSON object containing a template name and schema.")
+    name = payload.get("name")
+    if not isinstance(name, str):
+        return _json_error("Template name is required.")
+    try:
+        schema = OutputSchema.model_validate(payload.get("schema"))
+    except ValidationError as exc:
+        return _error_json("The template schema is invalid.", 400, str(exc))
+    try:
+        template = save_schema_template(name, schema)
+    except TemplateError as exc:
+        return _json_error(str(exc))
+    return jsonify(template), 201
+
+
+@bp.delete("/templates/<template_id>")
+def templates_delete(template_id: str):
+    if not delete_schema_template(template_id):
+        return _json_error("Template not found.", 404)
+    return jsonify({"deleted": True})
 
 
 def _discard_upload(upload_dir: Path | None) -> None:

@@ -4,10 +4,18 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
-from flask import Blueprint, abort, current_app, render_template, url_for
+from flask import Blueprint, abort, current_app, redirect, render_template, url_for
 
+from config import BASE_DIR
 from db import get_day_counts, get_job, get_stats, list_jobs, list_templates
-from services.formatting import confidence_label, format_created, status_meta
+from services.classifier import check_training_readiness
+from services.formatting import (
+    confidence_label,
+    document_type_meta,
+    format_created,
+    status_meta,
+)
+from services.labels import LabelError, load_labels
 from services.ocr import find_tesseract
 from services.storage import UnsafePathError, safe_join
 
@@ -137,6 +145,17 @@ def _job_artifacts(job: dict) -> tuple[dict | None, list[dict]]:
     return result, pages
 
 
+def _document_type_meta(result: dict | None) -> dict[str, object]:
+    payload = (result or {}).get("document_type") or {}
+    label = payload.get("label") if isinstance(payload, dict) else "unknown"
+    confidence = payload.get("confidence") if isinstance(payload, dict) else None
+    try:
+        confidence_value = float(confidence) if confidence is not None else None
+    except (TypeError, ValueError):
+        confidence_value = None
+    return document_type_meta(str(label or "unknown"), confidence_value)
+
+
 @bp.get("/jobs/<job_id>")
 def job_detail(job_id: str):
     job = get_job(job_id)
@@ -148,8 +167,8 @@ def job_detail(job_id: str):
     message = {
         "queued": "This document is waiting for the local worker. This page updates automatically.",
         "processing": "The local worker is reading pages and extracting text. This page updates automatically.",
-        "review": "Text extraction is complete. Field review and Excel export arrive in Phase 2.",
-        "exported": "The workbook download and validation summary arrive in Phase 2.",
+        "review": "Extraction is complete. Review the values, adjust the schema and export to Excel.",
+        "exported": "A workbook has been exported. Edit values or re-export at any time.",
         "failed": job.get("error") or "This document could not be processed.",
         "expired": "Source files were removed after the retention period.",
     }.get(job["status"], "No further detail is available yet.")
@@ -163,6 +182,31 @@ def job_detail(job_id: str):
         message=message,
         result=result,
         pages=page_items,
+        document_type=_document_type_meta(result),
+    )
+
+
+@bp.get("/jobs/<job_id>/review")
+def review(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        abort(404)
+    result, page_items = _job_artifacts(job)
+    if result is None:
+        return redirect(url_for("pages.job_detail", job_id=job_id))
+
+    return render_template(
+        "review.html",
+        job=job,
+        meta=status_meta(job["status"]),
+        created_label=format_created(job["created_at"]),
+        confidence_label=confidence_label(job["confidence"]),
+        result=result,
+        pages=page_items,
+        document_type=_document_type_meta(result),
+        low_confidence_threshold=float(
+            current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+        ),
     )
 
 
@@ -172,15 +216,19 @@ def templates():
     cards = []
     for row in rows:
         column_count = 0
+        sheet_count = 0
         try:
             schema = json.loads(row["schema_json"])
-            column_count = sum(len(sheet.get("columns", [])) for sheet in schema.get("sheets", []))
+            sheets = schema.get("sheets", [])
+            sheet_count = len(sheets)
+            column_count = sum(len(sheet.get("columns", [])) for sheet in sheets)
         except (ValueError, TypeError, AttributeError):
             column_count = 0
         cards.append(
             {
                 **row,
                 "column_count": column_count,
+                "sheet_count": sheet_count,
                 "created_label": format_created(row["created_at"]),
             }
         )
@@ -201,6 +249,22 @@ def stats():
     return render_template("stats.html", stats=data, breakdown=breakdown)
 
 
+def _classifier_status() -> str:
+    labels_path = Path(BASE_DIR) / "labels" / "documents.jsonl"
+    if not labels_path.is_file():
+        return "Rules baseline · no label file"
+    try:
+        labels = load_labels(labels_path, Path(BASE_DIR), require_files=False)
+    except LabelError:
+        return "Rules baseline · label file invalid"
+    readiness = check_training_readiness(labels)
+    if readiness.ready:
+        return "Ready to train · verified-sample gate met"
+    verified = readiness.support.verified_count
+    required = sum(readiness.support.required.values())
+    return f"Rules baseline · {verified}/{required} verified labels"
+
+
 @bp.get("/settings")
 def settings():
     tesseract = find_tesseract(current_app.config.get("TESSERACT_CMD") or "")
@@ -216,6 +280,10 @@ def settings():
             "max_upload_mb": current_app.config["MAX_UPLOAD_MB"],
             "max_pages": current_app.config["MAX_PAGES"],
             "low_confidence_threshold": current_app.config["LOW_CONFIDENCE_THRESHOLD"],
+            "classification_confidence_threshold": current_app.config[
+                "CLASSIFICATION_CONFIDENCE_THRESHOLD"
+            ],
+            "classifier_status": _classifier_status(),
             "data_dir": current_app.config["DATA_DIR"],
             "version": current_app.config["APP_VERSION"],
         },

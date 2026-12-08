@@ -12,6 +12,33 @@ STATUS_META: dict[str, dict[str, str]] = {
     "expired": {"label": "Expired", "tone": "slate", "icon": "archive"},
 }
 
+DOCUMENT_TYPE_META: dict[str, dict[str, str]] = {
+    "invoice": {"label": "Invoice", "tone": "blue", "icon": "file"},
+    "receipt": {"label": "Receipt", "tone": "mint", "icon": "file"},
+    "form": {"label": "Form", "tone": "lilac", "icon": "file"},
+    "evaluation_sheet": {"label": "Evaluation sheet", "tone": "orange", "icon": "grid"},
+    "prescription": {"label": "Prescription", "tone": "rose", "icon": "activity"},
+    "unknown": {"label": "Unknown type", "tone": "slate", "icon": "search"},
+}
+
+
+def document_type_meta(label: str | None, confidence: float | None = None) -> dict[str, object]:
+    key = str(label or "unknown")
+    meta = DOCUMENT_TYPE_META.get(
+        key, {"label": key.replace("_", " ").title(), "tone": "slate", "icon": "file"}
+    )
+    if key == "unknown":
+        confidence = None
+    return {
+        "key": key,
+        "label": meta["label"],
+        "tone": meta["tone"],
+        "icon": meta["icon"],
+        "confidence": confidence,
+        "confidence_pct": round(confidence * 100) if confidence is not None else None,
+        "is_unknown": key == "unknown",
+    }
+
 
 def status_meta(status: str) -> dict[str, str]:
     return STATUS_META.get(
