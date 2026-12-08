@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -9,7 +11,10 @@ from typing import Any
 import cv2
 import numpy as np
 import pytesseract
+from PIL import Image
 from pytesseract import Output
+
+LITEPARSE_MODEL = "ocria-nano"
 
 
 class OcrError(Exception):
@@ -33,7 +38,7 @@ class PageOcr:
     words: list[OcrWord] = field(default_factory=list)
     confidence: float = 0.0
     engine: str = "tesseract"
-    psm: int = 3
+    psm: int | None = 3
 
     @property
     def word_count(self) -> int:
@@ -193,8 +198,16 @@ class TesseractEngine:
             psm=psm,
         )
 
-    def extract_page(self, image: np.ndarray) -> PageOcr:
-        """Run Tesseract on a page image, retrying PSM 6 for sparse pages."""
+    def extract_page(
+        self,
+        image: np.ndarray,
+        display_image: np.ndarray | None = None,
+    ) -> PageOcr:
+        """Run Tesseract on a page image, retrying PSM 6 for sparse pages.
+
+        ``display_image`` is accepted for API compatibility with engines that
+        prefer the unobstructed page image; Tesseract uses the binary copy.
+        """
         self._ensure_ready()
         if image.ndim == 3:
             image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -209,11 +222,301 @@ class TesseractEngine:
         return fallback if fallback_score > primary_score else primary
 
 
-def get_engine(config: dict[str, Any] | None = None) -> TesseractEngine:
+def _installed_ocria_model():
+    try:
+        from liteparse import models
+    except Exception:
+        return None
+    try:
+        for installed in models.list():
+            if installed.name == LITEPARSE_MODEL and installed.complete:
+                return installed
+    except Exception:
+        return None
+    return None
+
+
+def ocria_model_status() -> tuple[bool, str]:
+    """Return whether LiteParse's OCRia-nano handwriting model is usable."""
+    try:
+        import liteparse  # noqa: F401
+    except Exception:
+        return False, "LiteParse is not installed. Run: pip install liteparse"
+
+    model = _installed_ocria_model()
+    if model is None:
+        return (
+            False,
+            "OCRia-nano is not installed. Run: lit models pull ocria-nano",
+        )
+    return True, f"OCRia-nano {model.version or 'unknown'} at {model.path}"
+
+
+def _split_item_words(
+    item: Any,
+    scale_x: float,
+    scale_y: float,
+    confidence: float,
+) -> list[OcrWord]:
+    """Fallback word boxes for engines that only return line-level boxes.
+
+    OCRia normally emits measured word boxes. If a page does not, splitting the
+    line proportionally by token length keeps label/value extraction working.
+    """
+    tokens = (getattr(item, "text", "") or "").split()
+    if not tokens:
+        return []
+
+    x0 = float(item.x) * scale_x
+    y0 = float(item.y) * scale_y
+    width = float(item.width) * scale_x
+    height = float(item.height) * scale_y
+    if width <= 0 or height <= 0:
+        return []
+
+    weights = [max(1, len(token)) for token in tokens]
+    total_weight = float(sum(weights))
+    cursor = x0
+    words: list[OcrWord] = []
+    for token, weight in zip(tokens, weights, strict=True):
+        token_width = width * weight / total_weight
+        words.append(
+            OcrWord(
+                text=token,
+                bbox=(cursor, y0, cursor + token_width, y0 + height),
+                confidence=confidence,
+            )
+        )
+        cursor += token_width
+    return words
+
+
+class LiteParseEngine:
+    """OCRia-nano adapter that returns text, word boxes and confidence.
+
+    OCRia is a compact ONNX handwriting/printed-text OCR model bundled through
+    LiteParse. It is much better than Tesseract on handwriting but is optional:
+    ``get_engine`` only selects it when the model package is installed.
+    """
+
+    def __init__(
+        self,
+        *,
+        backend: str = LITEPARSE_MODEL,
+        language: str = "eng",
+        timeout: int = 120,
+        fallback: TesseractEngine | None = None,
+    ) -> None:
+        self.backend = backend
+        self.language = language
+        self.timeout = timeout
+        self.fallback = fallback
+        self._parser: Any = None
+        self._checked = False
+        self._version = ""
+        self._lock = threading.Lock()
+
+    def _ensure_ready(self) -> None:
+        if self._checked:
+            return
+
+        with self._lock:
+            if self._checked:
+                return
+
+            try:
+                from liteparse import LiteParse
+            except Exception as exc:
+                raise OcrUnavailableError(
+                    "LiteParse is not installed. Run: pip install liteparse"
+                ) from exc
+
+            model = _installed_ocria_model()
+            if model is None:
+                raise OcrUnavailableError(
+                    "The OCRia-nano handwriting model is not installed. "
+                    "Run: lit models pull ocria-nano"
+                )
+
+            try:
+                self._parser = LiteParse(
+                    ocr_backend=self.backend,
+                    ocr_language=self.language,
+                    output_format="text",
+                    emit_word_boxes=True,
+                    max_pages=1,
+                    num_workers=1,
+                    continue_on_page_error=True,
+                    quiet=True,
+                )
+            except Exception as exc:
+                raise OcrUnavailableError(
+                    f"OCRia-nano could not be started: {exc}"
+                ) from exc
+
+            self._version = model.version or ""
+            self._checked = True
+
+    @property
+    def version(self) -> str:
+        self._ensure_ready()
+        return self._version
+
+    def extract_page(
+        self,
+        image: np.ndarray,
+        display_image: np.ndarray | None = None,
+    ) -> PageOcr:
+        """Read one page with OCRia-nano, using the clean page image."""
+        try:
+            return self._extract_page(image, display_image)
+        except OcrError:
+            if self.fallback is None:
+                raise
+            # In auto mode a broken/unavailable model must not fail the job when
+            # Tesseract is still present.
+            return self.fallback.extract_page(image, display_image)
+
+    def _extract_page(
+        self,
+        image: np.ndarray,
+        display_image: np.ndarray | None,
+    ) -> PageOcr:
+        self._ensure_ready()
+        if self._parser is None:
+            raise OcrUnavailableError("OCRia-nano is not ready.")
+
+        source = display_image if display_image is not None else image
+        if source.ndim == 2:
+            rgb = source
+        elif source.shape[2] == 4:
+            rgb = cv2.cvtColor(source, cv2.COLOR_BGRA2RGB)
+        else:
+            rgb = cv2.cvtColor(source, cv2.COLOR_BGR2RGB)
+
+        height, width = rgb.shape[:2]
+        with tempfile.TemporaryDirectory(prefix="docu-ocr-") as folder:
+            path = Path(folder) / "page.png"
+            Image.fromarray(rgb).save(path, format="PNG")
+            try:
+                parsed = self._parser.parse(path)
+            except Exception as exc:
+                raise OcrError(
+                    f"OCRia-nano could not read this page: {exc}"
+                ) from exc
+
+        if not parsed.pages:
+            raise OcrError("OCRia-nano returned no page data.")
+
+        page = parsed.pages[0]
+        scale_x = width / page.width if page.width else 1.0
+        scale_y = height / page.height if page.height else 1.0
+
+        words: list[OcrWord] = []
+        for item in page.text_items:
+            raw_confidence = getattr(item, "confidence", None)
+            confidence = 1.0 if raw_confidence is None else float(raw_confidence)
+            confidence = max(0.0, min(1.0, confidence))
+
+            if item.words:
+                for word in item.words:
+                    text = (word.text or "").strip()
+                    if not text:
+                        continue
+                    x0 = max(0.0, min(float(width), float(word.x) * scale_x))
+                    y0 = max(0.0, min(float(height), float(word.y) * scale_y))
+                    x1 = max(
+                        0.0,
+                        min(float(width), (float(word.x) + float(word.width)) * scale_x),
+                    )
+                    y1 = max(
+                        0.0,
+                        min(
+                            float(height),
+                            (float(word.y) + float(word.height)) * scale_y,
+                        ),
+                    )
+                    if x1 <= x0 or y1 <= y0:
+                        continue
+                    words.append(
+                        OcrWord(
+                            text=text,
+                            bbox=(x0, y0, x1, y1),
+                            confidence=confidence,
+                        )
+                    )
+            else:
+                words.extend(
+                    _split_item_words(item, scale_x, scale_y, confidence)
+                )
+
+        text = (page.text or "").strip()
+        if not text and words:
+            text = " ".join(word.text for word in words)
+
+        aggregate = (
+            sum(word.confidence for word in words) / len(words) if words else 0.0
+        )
+        return PageOcr(
+            text=text,
+            words=words,
+            confidence=aggregate,
+            engine=LITEPARSE_MODEL,
+            psm=None,
+        )
+
+
+OcrEngine = TesseractEngine | LiteParseEngine
+
+_ENGINE_CACHE: dict[tuple[str, str, str], LiteParseEngine] = {}
+_ENGINE_LOCK = threading.Lock()
+
+
+def get_engine(config: dict[str, Any] | None = None) -> OcrEngine:
+    """Select OCRia-nano when available, otherwise fall back to Tesseract.
+
+    ``OCR_BACKEND=auto`` (default) uses OCRia only when both LiteParse and its
+    model package are installed, and keeps Tesseract as a per-page fallback.
+    ``OCR_BACKEND=ocria-nano`` requires OCRia. ``OCR_BACKEND=tesseract`` keeps
+    the previous printed-text-only behaviour.
+    """
     config = config or {}
-    binary = config.get("TESSERACT_CMD") or ""
-    return TesseractEngine(
-        binary=find_tesseract(binary),
-        language=config.get("OCR_LANGUAGE", "eng"),
+    raw_backend = str(config.get("OCR_BACKEND") or "auto").strip().lower()
+    backend = raw_backend.replace("_", "-")
+    language = str(config.get("OCR_LANGUAGE", "eng"))
+    tesseract = TesseractEngine(
+        binary=find_tesseract(config.get("TESSERACT_CMD") or ""),
+        language=language,
         timeout=int(config.get("OCR_TIMEOUT", 120)),
     )
+
+    if backend in {"tesseract", ""}:
+        return tesseract
+
+    if backend not in {"auto", "ocria", "ocria-nano", "liteparse"}:
+        raise OcrUnavailableError(
+            f"Unknown OCR_BACKEND '{raw_backend}'. "
+            "Use auto, ocria-nano or tesseract."
+        )
+
+    available, detail = ocria_model_status()
+    if not available:
+        if backend == "auto":
+            return tesseract
+        raise OcrUnavailableError(
+            f"{detail} Set OCR_BACKEND=tesseract to use Tesseract instead."
+        )
+
+    mode = "auto" if backend == "auto" else "explicit"
+    key = (LITEPARSE_MODEL, language, mode)
+    with _ENGINE_LOCK:
+        engine = _ENGINE_CACHE.get(key)
+        if engine is None:
+            engine = LiteParseEngine(
+                backend=LITEPARSE_MODEL,
+                language=language,
+                timeout=int(config.get("OCR_TIMEOUT", 120)),
+                fallback=tesseract if mode == "auto" else None,
+            )
+            _ENGINE_CACHE[key] = engine
+        return engine

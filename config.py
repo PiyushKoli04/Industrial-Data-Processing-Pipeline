@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     data_dir: Path = BASE_DIR / "data"
     max_upload_mb: int = 50
     retention_hours: int = 24
+    ocr_backend: str = "auto"
     ocr_dpi: int = 300
     ocr_language: str = "eng"
     ocr_timeout: int = 120

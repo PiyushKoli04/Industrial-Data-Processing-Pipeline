@@ -17,7 +17,7 @@ from schemas import DocumentResult, OutputSchema
 from services.excel_generator import export_workbook
 from services.formatting import job_to_dict
 from services.ingestion import IngestionError, validate_document_file
-from services.ocr import find_tesseract
+from services.ocr import find_tesseract, ocria_model_status
 from services.results import load_result, write_result
 from services.runner import enqueue_job
 from services.storage import (
@@ -100,6 +100,23 @@ def _tesseract_check() -> dict[str, str]:
         }
 
 
+def _ocria_check(required: bool = False) -> dict[str, str]:
+    available, detail = ocria_model_status()
+    if available:
+        return {
+            "key": "ocria-nano",
+            "label": "Handwriting OCR",
+            "status": "ok",
+            "detail": detail,
+        }
+    return {
+        "key": "ocria-nano",
+        "label": "Handwriting OCR",
+        "status": "error" if required else "warning",
+        "detail": detail,
+    }
+
+
 def health_snapshot() -> dict[str, object]:
     checks: list[dict[str, str]] = []
 
@@ -157,6 +174,13 @@ def health_snapshot() -> dict[str, object]:
     )
 
     checks.append(_tesseract_check())
+
+    backend = str(current_app.config.get("OCR_BACKEND") or "auto").strip().lower()
+    backend = backend.replace("_", "-")
+    if backend != "tesseract":
+        ocria_available, _ = ocria_model_status()
+        if ocria_available or backend != "auto":
+            checks.append(_ocria_check(required=backend != "auto"))
 
     required = {"database", "storage", "font"}
     required_ok = all(

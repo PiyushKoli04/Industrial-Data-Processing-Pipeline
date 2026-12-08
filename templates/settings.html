@@ -24,8 +24,9 @@
       <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg></span>
       <p class="eyebrow">OCR engine</p>
       <h2>{{ settings.ocr_engine }}</h2>
-      <p>Local printed-text OCR. Handwriting accuracy is not guaranteed and always needs review.</p>
+      <p>Local handwriting and printed-text OCR. OCRia-nano-1 is used when installed, with Tesseract as the fallback. Always review extracted handwriting.</p>
       <dl class="info-list">
+        <div><dt>Backend</dt><dd>{{ settings.ocr_backend }}</dd></div>
         <div><dt>Render DPI</dt><dd>{{ settings.ocr_dpi }}</dd></div>
         <div><dt>Language</dt><dd>{{ settings.ocr_language }}</dd></div>
         <div><dt>Type detection</dt><dd>Rules baseline · below {{ (settings.classification_confidence_threshold * 100)|round|int }}% is unknown</dd></div>

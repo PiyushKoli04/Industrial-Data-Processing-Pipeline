@@ -13,7 +13,7 @@ try:
 except ImportError:  # pragma: no cover - older PyMuPDF
     import fitz  # type: ignore[no-redef]
 
-from services.ocr import OcrError, OcrUnavailableError, TesseractEngine
+from services.ocr import OcrEngine, OcrError, OcrUnavailableError
 from services.preprocessing import image_mode, image_to_rgb, preprocess_page
 
 MIN_TEXT_CHARS = 40
@@ -200,7 +200,7 @@ def _page_confidence(words: list[dict[str, object]]) -> float:
 
 def _iter_pdf(
     path: Path,
-    engine: TesseractEngine | None,
+    engine: OcrEngine | None,
     dpi: int,
     max_pages: int,
 ) -> Iterator[IngestedPage]:
@@ -276,7 +276,10 @@ def _iter_pdf(
 
                 bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
                 preprocessed = preprocess_page(bgr)
-                ocr = engine.extract_page(preprocessed.ocr_image)
+                ocr = engine.extract_page(
+                    preprocessed.ocr_image,
+                    display_image=preprocessed.working,
+                )
                 display = image_to_rgb(preprocessed.working)
                 words = [
                     {
@@ -293,7 +296,7 @@ def _iter_pdf(
                     text=ocr.text,
                     words=words,
                     confidence=round(ocr.confidence, 5),
-                    engine="tesseract",
+                    engine=ocr.engine,
                     image=display,
                     psm=ocr.psm,
                     skew_angle=preprocessed.skew_angle,
@@ -311,7 +314,7 @@ def _iter_pdf(
 
 def _iter_image(
     path: Path,
-    engine: TesseractEngine | None,
+    engine: OcrEngine | None,
     max_pages: int,
 ) -> Iterator[IngestedPage]:
     try:
@@ -340,7 +343,10 @@ def _iter_image(
                 array = _image_to_array(working)
                 bgr = _ocr_bgr_from_array(array)
                 preprocessed = preprocess_page(bgr)
-                ocr = engine.extract_page(preprocessed.ocr_image)
+                ocr = engine.extract_page(
+                    preprocessed.ocr_image,
+                    display_image=preprocessed.working,
+                )
                 display = image_to_rgb(preprocessed.working)
                 words = [
                     {
@@ -357,7 +363,7 @@ def _iter_image(
                     text=ocr.text,
                     words=words,
                     confidence=round(ocr.confidence, 5),
-                    engine="tesseract",
+                    engine=ocr.engine,
                     image=display,
                     psm=ocr.psm,
                     skew_angle=preprocessed.skew_angle,
@@ -376,7 +382,7 @@ def _iter_image(
 def iter_document_pages(
     path: Path,
     extension: str,
-    engine: TesseractEngine | None = None,
+    engine: OcrEngine | None = None,
     dpi: int = 300,
     max_pages: int = 100,
 ) -> Iterator[IngestedPage]:
@@ -393,7 +399,7 @@ def iter_document_pages(
 def ingest_document(
     path: Path,
     extension: str,
-    engine: TesseractEngine | None = None,
+    engine: OcrEngine | None = None,
     dpi: int = 300,
     max_pages: int = 100,
 ) -> list[IngestedPage]:

@@ -21,6 +21,7 @@ def app(tmp_path):
             "DATA_DIR": str(tmp_path / "data"),
             "MAX_UPLOAD_MB": 2,
             "RUN_JOBS_SYNC": True,
+            "OCR_BACKEND": "tesseract",
             "TESSERACT_CMD": "",
         }
     )

@@ -16,6 +16,7 @@ PACKAGES = [
     "cv2",
     "PIL",
     "pytesseract",
+    "liteparse",
     "pandas",
     "openpyxl",
 ]
@@ -100,6 +101,16 @@ def main() -> int:
     tesseract_runs, language_ok = ocr_report(binary)
     tesseract_ok = tesseract_runs and language_ok
 
+    print("\nHandwriting OCR")
+    ocria_ok = False
+    try:
+        from services.ocr import ocria_model_status
+
+        ocria_ok, ocria_detail = ocria_model_status()
+        print(f"  [{'OK  ' if ocria_ok else 'INFO'}] OCRia-nano: {ocria_detail}")
+    except Exception as exc:  # pragma: no cover - setup diagnostics
+        print(f"  [INFO] OCRia-nano: unavailable ({exc})")
+
     print("\nApplication")
     try:
         from app import create_app
@@ -127,7 +138,7 @@ def main() -> int:
 
     if not core_ok:
         result = "needs attention"
-    elif all_packages and tesseract_ok:
+    elif all_packages and (tesseract_ok or ocria_ok):
         result = "ready"
     else:
         result = "core ready; ingestion/OCR dependencies are incomplete"

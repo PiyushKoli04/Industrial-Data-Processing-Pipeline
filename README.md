@@ -13,7 +13,8 @@ Statistical classification is intentionally not trained yet. The labelled datase
 - PDF text-layer detection with embedded-text extraction (no OCR needed for digital PDFs)
 - 300 DPI PDF page rendering, EXIF orientation normalization and image mode handling
 - OpenCV deskew (Hough lines), median denoise and adaptive thresholding
-- Tesseract OCR with PSM 3 and PSM 6 fallback, word boxes and confidence
+- OCRia-nano-1 handwriting/printed-text OCR through LiteParse, with word boxes and confidence
+- Tesseract OCR with PSM 3 and PSM 6 fallback as the automatic OCR fallback
 - Single background worker with SQLite progress/error capture and restart recovery
 - Live processing page that polls progress and reloads into the review workspace
 - Page previews, thumbnail strip, per-page text tabs, word counts and confidence summaries
@@ -65,19 +66,27 @@ The rules baseline is active by default. A model is used only when `CLASSIFIER_M
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
+lit models pull ocria-nano
 copy .env.example .env
 python app.py
 ```
 
 Open <http://127.0.0.1:5000>.
 
-Tesseract must be installed for scanned images and scanned PDFs. If `tesseract` is not on `PATH`, set `TESSERACT_CMD` in `.env`, for example:
+`lit models pull ocria-nano` is a one-time download of the optional handwriting
+model (about 78 MB). After that, OCR is fully local. `OCR_BACKEND=auto` in
+`.env` uses OCRia-nano-1 when LiteParse and the model are installed, and falls
+back to Tesseract otherwise. Set `OCR_BACKEND=ocria-nano` to require the model,
+or `OCR_BACKEND=tesseract` for the old printed-text-only behaviour.
+
+Tesseract is still recommended as the fallback for scanned images and scanned
+PDFs. If `tesseract` is not on `PATH`, set `TESSERACT_CMD` in `.env`, for example:
 
 ```dotenv
 TESSERACT_CMD=C:\Users\User\AppData\Local\Programs\Tesseract-OCR\tesseract.exe
 ```
 
-`python scripts/check_setup.py` reports the detected Tesseract version, executable path and English language data. Digital PDFs with an embedded text layer work without Tesseract.
+`python scripts/check_setup.py` reports the detected Tesseract version, executable path and English language data, plus OCRia-nano model availability. Digital PDFs with an embedded text layer work without either OCR engine.
 
 The Phase 0 demo rows have been removed. The workspace starts empty; every item in the list is now produced by the real pipeline.
 
@@ -129,7 +138,7 @@ python scripts/train_classifier.py
 | `GET` | `/api/templates` | List saved schema templates |
 | `POST` | `/api/templates` | Save a named schema template |
 | `DELETE` | `/api/templates/<id>` | Delete a template |
-| `GET` | `/api/health` | Database, storage, font and Tesseract checks |
+| `GET` | `/api/health` | Database, storage, font, Tesseract and handwriting-OCR checks |
 
 Uploaded source files live under `data/uploads/<job_id>/`, page images under `data/pages/<job_id>/`, results under `data/results/`, and workbooks under `data/exports/`. They are served only through the authorized job routes.
 
@@ -140,6 +149,7 @@ Uploaded source files live under `data/uploads/<job_id>/`, page images under `da
 - `ui-reference.jpg` was referenced in the build prompt but was not present in the project folder. The UI follows the supplied colour tokens, spacing, radius, typography, bento layout and navigation rules, including the Phase 3 type badges.
 - The environment has Python 3.10.11; the implementation plan suggested 3.11+. The code is compatible with 3.10.
 - All generated fonts, icons, CSS and JavaScript are bundled locally. No runtime network requests are made.
+- LiteParse/OCRia-nano runs locally after the one-time model pull. The weights are not distributed with this repository and remain under the model's own license in the LiteParse model cache.
 - `DocumentResult` contract v1 is unchanged. The existing `document_type` object is now populated by the rules baseline. Page-level OCR metadata (engine, PSM, skew angle, preprocessing steps) stays in a sidecar `*.meta.json` so the versioned contract remains strict.
 - Extracted fields and tables are written into `PageResult`; the suggested Excel structure lives in `DocumentResult.proposed_schema`. Raw OCR values remain in the result JSON after a manual correction.
 - Per-type profiles filter extracted fields after classification. `unknown` keeps everything so manual schema mode has the full result. Profiles are declared in `services/profiles.py`.

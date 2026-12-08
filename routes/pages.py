@@ -16,7 +16,7 @@ from services.formatting import (
     status_meta,
 )
 from services.labels import LabelError, load_labels
-from services.ocr import find_tesseract
+from services.ocr import find_tesseract, ocria_model_status
 from services.storage import UnsafePathError, safe_join
 
 bp = Blueprint("pages", __name__)
@@ -113,6 +113,8 @@ def _job_artifacts(job: dict) -> tuple[dict | None, list[dict]]:
         psm = page_meta.get("psm")
         if engine == "embedded":
             engine_label = "Embedded PDF text"
+        elif engine in {"ocria-nano", "ocria", "liteparse"}:
+            engine_label = "OCRia-nano OCR (handwriting)"
         else:
             engine_label = "Tesseract OCR"
             if psm:
@@ -268,12 +270,30 @@ def _classifier_status() -> str:
 @bp.get("/settings")
 def settings():
     tesseract = find_tesseract(current_app.config.get("TESSERACT_CMD") or "")
+    backend = str(current_app.config.get("OCR_BACKEND") or "auto").strip().lower()
+    backend = backend.replace("_", "-")
+    ocria_ok, ocria_detail = ocria_model_status()
+
+    if backend in {"ocria", "ocria-nano", "liteparse"}:
+        ocr_engine = "OCRia-nano-1" if ocria_ok else "OCRia-nano-1 unavailable"
+        ocr_path = ocria_detail
+        ocr_backend = "ocria-nano (required)"
+    elif backend == "auto" and ocria_ok:
+        ocr_engine = "OCRia-nano-1"
+        ocr_path = ocria_detail
+        ocr_backend = "auto (OCRia-nano + Tesseract fallback)"
+    else:
+        ocr_engine = "Tesseract" if tesseract else "Tesseract not found"
+        ocr_path = str(tesseract) if tesseract else "Set TESSERACT_CMD"
+        ocr_backend = "tesseract" if tesseract else "tesseract (not found)"
+
     return render_template(
         "settings.html",
         settings={
             "mode": "Offline",
-            "ocr_engine": "Tesseract" if tesseract else "Tesseract not found",
-            "ocr_path": str(tesseract) if tesseract else "Set TESSERACT_CMD",
+            "ocr_engine": ocr_engine,
+            "ocr_path": ocr_path,
+            "ocr_backend": ocr_backend,
             "ocr_language": current_app.config["OCR_LANGUAGE"],
             "ocr_dpi": current_app.config["OCR_DPI"],
             "retention_hours": current_app.config["RETENTION_HOURS"],

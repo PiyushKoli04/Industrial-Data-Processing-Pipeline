@@ -27,6 +27,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         DATA_DIR=str(settings.data_dir),
         MAX_UPLOAD_MB=settings.max_upload_mb,
         RETENTION_HOURS=settings.retention_hours,
+        OCR_BACKEND=settings.ocr_backend,
         OCR_DPI=settings.ocr_dpi,
         OCR_LANGUAGE=settings.ocr_language,
         OCR_TIMEOUT=settings.ocr_timeout,
