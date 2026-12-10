@@ -19,6 +19,7 @@ PACKAGES = [
     "liteparse",
     "pandas",
     "openpyxl",
+    "httpx",
 ]
 
 

@@ -9,6 +9,7 @@ the mobile layout. Screenshots are written to docs/screenshots/.
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import threading
@@ -103,7 +104,7 @@ def run_check(app_errors: list[str]) -> None:
         # Unknown types still flow through the manual schema and export path.
         page.locator("[data-save-schema]").click()
         expect(page.locator("[data-schema-note]")).to_contain_text(
-            "Schema saved", timeout=15_000
+            "Schema approved", timeout=15_000
         )
         with page.expect_download(timeout=60_000) as download_info:
             page.locator("[data-export-workbook]").first.click()
@@ -128,7 +129,8 @@ def run_check(app_errors: list[str]) -> None:
 
 
 def main() -> int:
-    if find_tesseract("") is None:
+    tesseract_cmd = os.environ.get("TESSERACT_CMD", "")
+    if find_tesseract(tesseract_cmd) is None:
         print("Phase 3 UI check skipped: Tesseract is not installed.")
         return 0
 
@@ -140,7 +142,7 @@ def main() -> int:
             "DATA_DIR": str(tmp_root / "data"),
             "MAX_UPLOAD_MB": 50,
             "RUN_JOBS_SYNC": True,
-            "TESSERACT_CMD": "",
+            "TESSERACT_CMD": tesseract_cmd,
         }
     )
     server = make_server("127.0.0.1", PORT, app, threaded=True)

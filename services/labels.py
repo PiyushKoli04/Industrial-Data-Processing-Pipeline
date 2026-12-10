@@ -29,6 +29,7 @@ LabelType = Literal[
     "unknown",
 ]
 SourceType = Literal["synthetic", "anonymized", "other"]
+SchemaColumnType = Literal["text", "integer", "decimal", "date", "boolean"]
 
 
 class LabelError(ValueError):
@@ -42,6 +43,31 @@ class ExpectedTable(BaseModel):
     rows: list[list[str]] = Field(default_factory=list)
 
 
+class ExpectedSchemaColumn(BaseModel):
+    """One column the schema suggester should produce for a document.
+
+    ``source`` is either ``field:<field_key>`` or ``table:<header>``. System
+    blank columns (source file/page) are implied and must not be listed.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    header: str = Field(min_length=1, max_length=100)
+    type: SchemaColumnType = "text"
+    source: str = Field(min_length=1, max_length=200)
+
+    @field_validator("source")
+    @classmethod
+    def _source_shape(cls, value: str) -> str:
+        kind, separator, reference = value.partition(":")
+        if not separator or kind not in {"field", "table"} or not reference.strip():
+            raise ValueError(
+                "schema column sources must be 'field:<field_key>' or "
+                "'table:<header>'"
+            )
+        return value
+
+
 class DocumentLabel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -53,6 +79,7 @@ class DocumentLabel(BaseModel):
     fields: dict[str, str | int | float | bool | None] | None = None
     text: str | None = None
     tables: list[ExpectedTable] | None = None
+    schema_columns: list[ExpectedSchemaColumn] | None = None
 
     @field_validator("path")
     @classmethod

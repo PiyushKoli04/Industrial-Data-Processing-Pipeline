@@ -27,8 +27,9 @@ from services.ingestion import (
 )
 from services.ocr import OcrError, OcrUnavailableError, get_engine
 from services.profiles import apply_profile
-from services.schema_builder import suggest_schema
+from services.schema_suggester import generate_schema_suggestion
 from services.storage import safe_job_dir, safe_join
+from services.suggestion_store import write_suggestion
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docu-sheet-worker")
 _active: set[str] = set()
@@ -238,7 +239,18 @@ def process_job(app: Flask, job_id: str) -> None:
             review_required=True,
         )
         apply_profile(result)
-        result.proposed_schema = suggest_schema(result)
+        # A suggestion is not an approval. Keep proposed_schema empty until the
+        # user explicitly saves the schema through the review workspace.
+        result.proposed_schema = None
+        try:
+            suggestion = generate_schema_suggestion(result, app.config)
+            write_suggestion(data_dir, job_id, suggestion)
+        except Exception as exc:  # noqa: BLE001 - suggestions are optional
+            app.logger.warning(
+                "Schema suggestion failed for job %s (%s).",
+                job_id,
+                type(exc).__name__,
+            )
         confidence = _confidence(page_results)
 
         update_job_record(connection, job_id, progress=92)

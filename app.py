@@ -13,7 +13,7 @@ from routes import api_bp, pages_bp
 from services.formatting import confidence_label, format_created, status_meta
 from services.storage import ensure_data_dirs
 
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 
 
 def create_app(test_config: dict | None = None) -> Flask:
@@ -38,6 +38,17 @@ def create_app(test_config: dict | None = None) -> Flask:
         ),
         CLASSIFIER_MODEL_PATH=settings.classifier_model_path,
         TESSERACT_CMD=settings.tesseract_cmd,
+        SCHEMA_SUGGESTER=settings.schema_suggester,
+        SCHEMA_SUGGESTION_INCLUDE_TEXT=settings.schema_suggestion_include_text,
+        LOCAL_LLM_BASE_URL=settings.local_llm_base_url,
+        LOCAL_LLM_MODEL=settings.local_llm_model,
+        LOCAL_LLM_API_KEY=settings.local_llm_api_key,
+        LOCAL_LLM_TIMEOUT=settings.local_llm_timeout,
+        HOSTED_LLM_ENABLED=settings.hosted_llm_enabled,
+        HOSTED_LLM_BASE_URL=settings.hosted_llm_base_url,
+        HOSTED_LLM_MODEL=settings.hosted_llm_model,
+        HOSTED_LLM_API_KEY=settings.hosted_llm_api_key,
+        HOSTED_LLM_TIMEOUT=settings.hosted_llm_timeout,
     )
     if test_config:
         app.config.update(test_config)

@@ -127,16 +127,13 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = load_settings()
     binary = find_tesseract(settings.tesseract_cmd)
-    engine = (
-        get_engine(
-            {
-                "TESSERACT_CMD": str(binary) if binary else "",
-                "OCR_LANGUAGE": settings.ocr_language,
-                "OCR_TIMEOUT": settings.ocr_timeout,
-            }
-        )
-        if binary
-        else None
+    engine = get_engine(
+        {
+            "TESSERACT_CMD": str(binary) if binary else "",
+            "OCR_BACKEND": settings.ocr_backend,
+            "OCR_LANGUAGE": settings.ocr_language,
+            "OCR_TIMEOUT": settings.ocr_timeout,
+        }
     )
 
     samples: list[tuple[str, str]] = []

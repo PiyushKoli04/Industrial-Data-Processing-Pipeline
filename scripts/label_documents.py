@@ -1,4 +1,4 @@
-"""Add, update or inspect Phase 3 document labels.
+"""Add, update or inspect document labels for Phase 3/4 evaluation.
 
 Usage:
     python scripts/label_documents.py --list
@@ -154,6 +154,9 @@ def main(argv: list[str] | None = None) -> int:
             fields=existing.fields if existing is not None else None,
             text=existing.text if existing is not None else None,
             tables=existing.tables if existing is not None else None,
+            schema_columns=(
+                existing.schema_columns if existing is not None else None
+            ),
         )
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

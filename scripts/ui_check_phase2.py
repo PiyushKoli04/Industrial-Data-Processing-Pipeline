@@ -75,9 +75,15 @@ def run_check(app_errors: list[str], tmp: Path) -> None:
         expect(page.locator("[data-review-page] .detail-header__badges")).to_contain_text(
             "Invoice"
         )
+        no_horizontal_overflow(page)
+
+        # The suggestion is not approved yet. Save it to unlock the preview.
+        page.locator("[data-save-schema]").click()
+        expect(page.locator("[data-schema-note]")).to_contain_text(
+            "Schema approved", timeout=15_000
+        )
         expect(page.locator(".preview-sheet").first).to_be_visible()
         assert page.locator(".preview-sheet").count() >= 2
-        no_horizontal_overflow(page)
         page.screenshot(path=str(SHOTS / "review-desktop.png"), full_page=True)
 
         # Preview values with a source box jump back to the page highlight.
@@ -97,7 +103,7 @@ def run_check(app_errors: list[str], tmp: Path) -> None:
 
         page.locator("[data-save-schema]").click()
         expect(page.locator("[data-schema-note]")).to_contain_text(
-            "Schema saved", timeout=15_000
+            "Schema approved", timeout=15_000
         )
 
         page.once("dialog", lambda dialog: dialog.accept("Invoice review template"))

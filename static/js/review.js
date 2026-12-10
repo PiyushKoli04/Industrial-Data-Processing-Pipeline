@@ -20,8 +20,12 @@
   const saveNote = root.querySelector("[data-save-note]");
   const templateSelect = root.querySelector("[data-template-select]");
   const templateHint = root.querySelector("[data-template-hint]");
+  const schemaStatusEl = root.querySelector("[data-schema-status]");
+  const schemaStatusText = root.querySelector("[data-schema-status-text]");
 
   let schema = null;
+  let schemaStatus = "none";
+  let suggestion = null;
   let availableFields = [];
   let availableTables = [];
   let records = [];
@@ -176,6 +180,58 @@
   function setNote(message) {
     if (schemaNote) schemaNote.textContent = message || "";
     dirty = false;
+  }
+
+  function suggestionSource(record) {
+    if (!record) return "offline rules";
+    const model = record.model ? ` (${record.model})` : "";
+    if (record.source === "local") return `local model${model}`;
+    if (record.source === "hosted") return `hosted model${model}`;
+    return "offline rules";
+  }
+
+  function setSchemaStatus(message, tone, detail) {
+    if (!schemaStatusEl || !schemaStatusText) return;
+    schemaStatusEl.classList.remove(
+      "schema-status--suggested",
+      "schema-status--approved"
+    );
+    schemaStatusText.replaceChildren();
+    if (!message) {
+      schemaStatusEl.hidden = true;
+      return;
+    }
+    schemaStatusEl.hidden = false;
+    if (tone) schemaStatusEl.classList.add(`schema-status--${tone}`);
+    schemaStatusText.appendChild(document.createTextNode(message));
+    if (detail) {
+      schemaStatusText.appendChild(element("span", "schema-status__detail", detail));
+    }
+  }
+
+  function renderSchemaStatus() {
+    if (schemaStatus === "approved") {
+      let message = "Schema approved. Export is unlocked.";
+      if (suggestion && suggestion.approved_as_suggested === true) {
+        message = "Schema approved as suggested. Export is unlocked.";
+      } else if (suggestion && suggestion.approved_as_suggested === false) {
+        message = "Schema approved with edits. Export is unlocked.";
+      }
+      setSchemaStatus(message, "approved");
+      return;
+    }
+    if (schemaStatus === "suggested" && suggestion) {
+      const detail = suggestion.fallback_reason
+        ? `Rules fallback: ${suggestion.fallback_reason}`
+        : "";
+      setSchemaStatus(
+        `Suggested by ${suggestionSource(suggestion)} · not approved yet. Review the columns, then save to approve.`,
+        "suggested",
+        detail
+      );
+      return;
+    }
+    setSchemaStatus("");
   }
 
   function inputField(value, attributes, type) {
@@ -528,16 +584,25 @@
   }
 
   function applyPayload(payload) {
+    suggestion = payload.suggestion || null;
     if (payload.schema) {
       schema = payload.schema;
+      schemaStatus = "approved";
     } else if (!schema) {
-      schema = fallbackSchema();
+      if (suggestion && suggestion.schema) {
+        schema = clone(suggestion.schema);
+        schemaStatus = "suggested";
+      } else {
+        schema = fallbackSchema();
+        schemaStatus = "none";
+      }
     }
     availableFields = payload.available_fields || [];
     availableTables = payload.available_tables || [];
     records = payload.records || [];
     issues = payload.issues || [];
     reportSummary = payload.summary || null;
+    renderSchemaStatus();
     renderSchema();
     renderSummary();
     renderPreview();
@@ -560,7 +625,13 @@
       const payload = await readJson(response);
       if (!response.ok) throw new Error(payload.error || "Could not load the schema.");
       applyPayload(payload);
-      setNote(schema ? "Schema loaded." : "No schema saved yet.");
+      if (schemaStatus === "approved") {
+        setNote("Approved schema loaded.");
+      } else if (schemaStatus === "suggested") {
+        setNote("Suggestion loaded · not approved.");
+      } else {
+        setNote("No schema approved yet.");
+      }
     } catch (error) {
       if (editor) {
         editor.replaceChildren(element("p", "muted", error.message || "Could not load the review data."));
@@ -588,8 +659,8 @@
         return false;
       }
       applyPayload(payload);
-      setNote("Schema saved and preview refreshed.");
-      if (!silent) showToast("Schema saved and preview refreshed.");
+      setNote("Schema approved and preview refreshed.");
+      if (!silent) showToast("Schema approved and preview refreshed.");
       return true;
     } catch (error) {
       showToast(error.message || "The schema could not be saved.", "error");
@@ -654,11 +725,13 @@
 
   async function exportWorkbook() {
     if (!schema) {
-      showToast("Save a schema before exporting.", "error");
+      showToast("Approve a schema before exporting.", "error");
       return;
     }
-    const saved = await saveSchema({ silent: true });
-    if (!saved) return;
+    if (schemaStatus !== "approved" || dirty) {
+      showToast("Save & approve the schema before exporting.", "error");
+      return;
+    }
     showToast("Preparing the workbook…");
     window.location.assign(`/api/jobs/${encodeURIComponent(jobId)}/export.xlsx`);
   }
@@ -754,6 +827,8 @@
       showToast("Template name is required.", "error");
       return;
     }
+    const approved = await saveSchema({ silent: true });
+    if (!approved) return;
     try {
       const response = await apiFetch("/api/templates", {
         method: "POST",
@@ -766,7 +841,7 @@
         return;
       }
       await refreshTemplates();
-      showToast("Template saved.");
+      showToast("Template saved from the approved schema.");
     } catch (error) {
       showToast(error.message || "The template could not be saved.", "error");
     }

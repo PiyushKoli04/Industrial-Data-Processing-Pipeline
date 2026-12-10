@@ -74,20 +74,18 @@ def run() -> int:
     engine = get_engine(
         {
             "TESSERACT_CMD": str(binary) if binary else "",
+            "OCR_BACKEND": settings.ocr_backend,
             "OCR_LANGUAGE": settings.ocr_language,
             "OCR_TIMEOUT": settings.ocr_timeout,
         }
     )
-    if engine is None:
-        print("ERROR: Tesseract is required for the scanned fixtures.")
-        return 1
 
     with tempfile.TemporaryDirectory() as tmp:
         fixture_dir = Path(tmp) / "fixtures"
         export_dir = Path(tmp) / "exports"
         fixtures = build_fixtures(fixture_dir)
         failures = 0
-        print(f"Processing {len(fixtures)} fixtures with {binary}\n")
+        print(f"Processing {len(fixtures)} fixtures with {type(engine).__name__}\n")
 
         for item in fixtures:
             path = Path(item["path"])

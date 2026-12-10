@@ -20,6 +20,11 @@ from services.ingestion import IngestionError, validate_document_file
 from services.ocr import find_tesseract, ocria_model_status
 from services.results import load_result, write_result
 from services.runner import enqueue_job
+from services.schema_suggester import (
+    SuggestionInvalid,
+    mark_suggestion_approved,
+    validate_suggested_schema,
+)
 from services.storage import (
     InvalidUploadError,
     UnsafePathError,
@@ -35,6 +40,7 @@ from services.templates_store import (
     save_schema_template,
 )
 from services.template_matching import rank_templates
+from services.suggestion_store import load_suggestion, write_suggestion
 from services.validation import CoercionError, normalise_field_value, validate_result
 
 bp = Blueprint("api", __name__, url_prefix="/api")
@@ -117,6 +123,61 @@ def _ocria_check(required: bool = False) -> dict[str, str]:
     }
 
 
+def _suggester_check() -> dict[str, str]:
+    source = str(current_app.config.get("SCHEMA_SUGGESTER") or "rules").lower()
+    if source not in {"rules", "local", "hosted"}:
+        return {
+            "key": "schema_suggestions",
+            "label": "Schema suggestions",
+            "status": "warning",
+            "detail": "Unknown suggester setting; rules will be used.",
+        }
+    if source == "rules":
+        return {
+            "key": "schema_suggestions",
+            "label": "Schema suggestions",
+            "status": "ok",
+            "detail": "Rules-based suggestions are ready offline.",
+        }
+    if source == "local":
+        model = str(current_app.config.get("LOCAL_LLM_MODEL") or "").strip()
+        base_url = str(current_app.config.get("LOCAL_LLM_BASE_URL") or "").strip()
+        if not model or not base_url:
+            return {
+                "key": "schema_suggestions",
+                "label": "Schema suggestions",
+                "status": "warning",
+                "detail": "Local model is selected but not configured; rules will be used.",
+            }
+        return {
+            "key": "schema_suggestions",
+            "label": "Schema suggestions",
+            "status": "ok",
+            "detail": f"Local model configured: {model}",
+        }
+    if not bool(current_app.config.get("HOSTED_LLM_ENABLED")):
+        return {
+            "key": "schema_suggestions",
+            "label": "Schema suggestions",
+            "status": "warning",
+            "detail": "Hosted suggestions are disabled; rules will be used.",
+        }
+    model = str(current_app.config.get("HOSTED_LLM_MODEL") or "").strip()
+    if not model:
+        return {
+            "key": "schema_suggestions",
+            "label": "Schema suggestions",
+            "status": "warning",
+            "detail": "Hosted suggestions are enabled but no model is configured.",
+        }
+    return {
+        "key": "schema_suggestions",
+        "label": "Schema suggestions",
+        "status": "ok",
+        "detail": f"Hosted model configured: {model}",
+    }
+
+
 def health_snapshot() -> dict[str, object]:
     checks: list[dict[str, str]] = []
 
@@ -174,13 +235,13 @@ def health_snapshot() -> dict[str, object]:
     )
 
     checks.append(_tesseract_check())
-
     backend = str(current_app.config.get("OCR_BACKEND") or "auto").strip().lower()
     backend = backend.replace("_", "-")
     if backend != "tesseract":
         ocria_available, _ = ocria_model_status()
         if ocria_available or backend != "auto":
             checks.append(_ocria_check(required=backend != "auto"))
+    checks.append(_suggester_check())
 
     required = {"database", "storage", "font"}
     required_ok = all(
@@ -296,15 +357,43 @@ def _available_sources(result: DocumentResult) -> tuple[list[dict], list[dict]]:
     return list(fields.values()), tables
 
 
+def _suggestion_payload(result: DocumentResult) -> dict | None:
+    record = load_suggestion(current_app.config["DATA_DIR"], result.job_id)
+    if record is None:
+        return None
+    if record.suggested_schema is not None:
+        try:
+            validate_suggested_schema(record.suggested_schema, result)
+        except SuggestionInvalid:
+            record = record.model_copy(
+                update={
+                    "suggested_schema": None,
+                    "fallback_reason": (
+                        "The saved suggestion no longer matches this document."
+                    ),
+                }
+            )
+    return record.model_dump(mode="json", by_alias=True)
+
+
 def _validation_payload(
     result: DocumentResult,
     schema: OutputSchema | None,
 ) -> dict:
     available_fields, available_tables = _available_sources(result)
+    suggestion = _suggestion_payload(result)
+    if schema is not None:
+        schema_status = "approved"
+    elif suggestion is not None and suggestion.get("schema") is not None:
+        schema_status = "suggested"
+    else:
+        schema_status = "none"
     payload = {
         "job_id": result.job_id,
         "file_name": result.file_name,
         "schema": schema.model_dump(mode="json") if schema is not None else None,
+        "schema_status": schema_status,
+        "suggestion": suggestion,
         "available_fields": available_fields,
         "available_tables": available_tables,
         "records": [],
@@ -451,6 +540,10 @@ def save_job_schema(job_id: str):
 
     result.proposed_schema = schema
     write_result(current_app.config["DATA_DIR"], job, result)
+    record = load_suggestion(current_app.config["DATA_DIR"], job_id)
+    approved_record = mark_suggestion_approved(record, schema)
+    if approved_record is not None:
+        write_suggestion(current_app.config["DATA_DIR"], job_id, approved_record)
     if job["status"] == "exported":
         update_job(job_id, status="review")
     return jsonify(_validation_payload(result, schema))
@@ -466,7 +559,7 @@ def export_job(job_id: str):
         return _json_error("The extracted result is not available.", 409)
     schema = result.proposed_schema
     if schema is None:
-        return _json_error("Save an output schema before exporting.", 409)
+        return _json_error("Approve an output schema before exporting.", 409)
 
     report = validate_result(
         result,

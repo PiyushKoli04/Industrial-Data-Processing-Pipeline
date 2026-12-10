@@ -267,6 +267,21 @@ def _classifier_status() -> str:
     return f"Rules baseline · {verified}/{required} verified labels"
 
 
+def _suggester_status() -> str:
+    source = str(current_app.config.get("SCHEMA_SUGGESTER") or "rules").lower()
+    if source == "local":
+        model = str(current_app.config.get("LOCAL_LLM_MODEL") or "").strip()
+        if not model:
+            return "Local model selected · not configured · rules fallback"
+        return f"Local model · {model}"
+    if source == "hosted":
+        if not bool(current_app.config.get("HOSTED_LLM_ENABLED")):
+            return "Hosted disabled · rules fallback"
+        model = str(current_app.config.get("HOSTED_LLM_MODEL") or "").strip()
+        return f"Hosted model · {model or 'not configured'}"
+    return "Rules · fully offline"
+
+
 @bp.get("/settings")
 def settings():
     tesseract = find_tesseract(current_app.config.get("TESSERACT_CMD") or "")
@@ -304,6 +319,10 @@ def settings():
                 "CLASSIFICATION_CONFIDENCE_THRESHOLD"
             ],
             "classifier_status": _classifier_status(),
+            "suggester_status": _suggester_status(),
+            "suggestion_include_text": bool(
+                current_app.config.get("SCHEMA_SUGGESTION_INCLUDE_TEXT")
+            ),
             "data_dir": current_app.config["DATA_DIR"],
             "version": current_app.config["APP_VERSION"],
         },

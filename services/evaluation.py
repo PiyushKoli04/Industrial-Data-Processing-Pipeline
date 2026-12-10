@@ -7,17 +7,19 @@ as supported: ``supported`` depends on the number of *verified* labels.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
+from schemas import OutputSchema
 from services.classification import (
     CONTENT_DOCUMENT_TYPES,
     DOCUMENT_TYPES,
     MIN_LABELLED_SAMPLES,
     MIN_UNKNOWN_SAMPLES,
 )
-from services.labels import DocumentLabel, ExpectedTable
+from services.labels import DocumentLabel, ExpectedSchemaColumn, ExpectedTable
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,25 @@ class TableMetrics:
     matched: int
     total: int
     accuracy: float | None
+
+
+@dataclass(frozen=True)
+class SchemaSuggestionMetrics:
+    documents: int
+    evaluated: int
+    valid: int
+    accepted: int
+    fallbacks: int
+    matched_columns: int
+    expected_columns: int
+    actual_columns: int
+    source_header_matches: int
+    precision: float | None
+    recall: float | None
+    validity: float | None
+    type_accuracy: float | None
+    acceptance: float | None
+    provisional: bool
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
@@ -384,4 +405,134 @@ def table_metrics(
         matched=matched,
         total=total,
         accuracy=_ratio(matched, total),
+    )
+
+
+SYSTEM_SCHEMA_KEYS = {"source_file", "source_page"}
+SchemaSignature = tuple[str, str, tuple[str, str]]
+
+
+def _expected_schema_signature(column: ExpectedSchemaColumn) -> SchemaSignature:
+    kind, _, reference = column.source.partition(":")
+    return (
+        _normalise_text(column.header).casefold(),
+        column.type,
+        ("table_column" if kind == "table" else "field", _normalise_text(reference).casefold()),
+    )
+
+
+def _actual_schema_signature(column: Any) -> SchemaSignature | None:
+    if column.key in SYSTEM_SCHEMA_KEYS:
+        return None
+    source = column.source
+    header = _normalise_text(column.header).casefold()
+    if source.kind == "field":
+        return (
+            header,
+            column.type,
+            ("field", _normalise_text(source.field_key or "").casefold()),
+        )
+    if source.kind == "table_column":
+        return (
+            header,
+            column.type,
+            ("table_column", _normalise_text(source.header or "").casefold()),
+        )
+    if source.kind == "constant":
+        return (
+            header,
+            column.type,
+            ("constant", _normalise_text(source.value or "").casefold()),
+        )
+    return None
+
+
+def schema_suggestion_metrics(
+    labels: Sequence[DocumentLabel],
+    schemas: Sequence[OutputSchema | None],
+    *,
+    fallbacks: Sequence[bool] | None = None,
+) -> SchemaSuggestionMetrics:
+    """Measure whether schema suggestions match the labelled expected columns.
+
+    A document is accepted as-is only when every expected column is present
+    with the same normalised header, type and source, and the suggestion adds
+    no extra mapped columns. Blank/system columns are ignored.
+    """
+    if len(labels) != len(schemas):
+        raise ValueError("labels and schemas must have the same length")
+    if fallbacks is None:
+        fallbacks = [False] * len(labels)
+    if len(labels) != len(fallbacks):
+        raise ValueError("labels and fallbacks must have the same length")
+
+    evaluated = 0
+    valid = 0
+    accepted = 0
+    fallback_count = 0
+    matched_columns = 0
+    expected_columns = 0
+    actual_columns = 0
+    source_header_matches = 0
+    type_matches = 0
+    provisional = False
+
+    for label, schema, fallback in zip(labels, schemas, fallbacks):
+        if not label.schema_columns:
+            continue
+        evaluated += 1
+        fallback_count += 1 if fallback else 0
+        if not label.verified:
+            provisional = True
+
+        expected_signatures = [
+            _expected_schema_signature(column) for column in label.schema_columns
+        ]
+        expected = Counter(expected_signatures)
+        expected_columns += sum(expected.values())
+
+        if schema is None:
+            continue
+        valid += 1
+
+        actual_signatures = [
+            signature
+            for sheet in schema.sheets
+            for column in sheet.columns
+            if (signature := _actual_schema_signature(column)) is not None
+        ]
+        actual = Counter(actual_signatures)
+        actual_columns += sum(actual.values())
+
+        document_matched = sum((expected & actual).values())
+        matched_columns += document_matched
+        type_matches += document_matched
+
+        expected_pairs = Counter(
+            (signature[0], signature[2]) for signature in expected_signatures
+        )
+        actual_pairs = Counter(
+            (signature[0], signature[2]) for signature in actual_signatures
+        )
+        source_header_matches += sum((expected_pairs & actual_pairs).values())
+
+        if expected == actual:
+            accepted += 1
+
+    return SchemaSuggestionMetrics(
+        documents=len(labels),
+        evaluated=evaluated,
+        valid=valid,
+        accepted=accepted,
+        fallbacks=fallback_count,
+        matched_columns=matched_columns,
+        expected_columns=expected_columns,
+        actual_columns=actual_columns,
+        source_header_matches=source_header_matches,
+        precision=_ratio(matched_columns, actual_columns),
+        recall=_ratio(matched_columns, expected_columns),
+        validity=_ratio(valid, evaluated),
+        type_accuracy=_ratio(type_matches, source_header_matches),
+        acceptance=_ratio(accepted, evaluated),
+        provisional=provisional,
     )

@@ -32,6 +32,19 @@ class Settings(BaseSettings):
     classifier_model_path: str = ""
     tesseract_cmd: str = ""
 
+    # Phase 4 schema suggestions. Rules stay active and local by default.
+    schema_suggester: str = "rules"
+    schema_suggestion_include_text: bool = False
+    local_llm_base_url: str = "http://127.0.0.1:11434/v1"
+    local_llm_model: str = ""
+    local_llm_api_key: str = ""
+    local_llm_timeout: int = 45
+    hosted_llm_enabled: bool = False
+    hosted_llm_base_url: str = ""
+    hosted_llm_model: str = ""
+    hosted_llm_api_key: str = ""
+    hosted_llm_timeout: int = 45
+
 
 def load_settings() -> Settings:
     return Settings()

@@ -1,6 +1,7 @@
-# Phase 3 document labels
+# Document labels
 
-This folder contains the labels used by `scripts/evaluate.py`. The initial
+This folder contains the labels used by `scripts/evaluate.py` for Phase 3
+classification/extraction and Phase 4 schema-suggestion acceptance. The initial
 `documents.jsonl` file is **provisional**: the entries were written from the
 synthetic fixture generators, not checked and signed off document by document.
 No class is currently supported for a statistical classifier or an F1 claim.
@@ -33,6 +34,7 @@ One JSON object per line (JSON Lines). Unknown keys are rejected.
 | `fields` | no | Expected field values, keyed by the contract field key. Used for field exact match. |
 | `text` | no | Reference text used for CER/WER. Optional. |
 | `tables` | no | Expected tables, used for table cell accuracy. |
+| `schema_columns` | no | Expected output columns used to measure schema-suggestion acceptance. |
 
 Example:
 
@@ -45,6 +47,25 @@ Expected tables use a simple shape:
 ```json
 {"headers":["Item","Quantity","Total"],"rows":[["Notebook","2","40.00"]]}
 ```
+
+Expected schema columns describe the workbook a person would accept as-is.
+List only mapped data columns; the system `Source File` and `Source Page`
+columns are implied and ignored. Each source is either `field:<field_key>` or
+`table:<header>`:
+
+```json
+"schema_columns":[
+  {"header":"Invoice No","type":"text","source":"field:invoice_no"},
+  {"header":"Total","type":"decimal","source":"field:total"},
+  {"header":"Item","type":"text","source":"table:Item"},
+  {"header":"Quantity","type":"integer","source":"table:Quantity"}
+]
+```
+
+A suggestion is accepted as-is only when every expected column is present with
+the same normalised header, exact type and source, and the suggestion adds no
+extra mapped columns. `fixtures/rotated_scan.png` has no mapped sources, so it
+is excluded from the acceptance metric.
 
 ## Labelling workflow
 
@@ -72,8 +93,9 @@ Remove a label:
 python scripts/label_documents.py fixtures/new_invoice.png --remove
 ```
 
-The script preserves any `fields`, `text` or `tables` already attached to the
-entry. Edit the JSONL directly only when you need to add those expected values.
+The script preserves any `fields`, `text`, `tables` or `schema_columns` already
+attached to the entry. Edit the JSONL directly only when you need to add those
+expected values.
 
 ## Privacy rules
 
@@ -88,12 +110,19 @@ entry. Edit the JSONL directly only when you need to add those expected values.
 ```bash
 python scripts/evaluate.py
 python scripts/evaluate.py --threshold 0.6 --report data/reports/phase3.json
+python scripts/evaluate.py --suggester rules
+python scripts/evaluate.py --suggester local --report data/reports/phase4-local.json
 ```
 
 The report displays provisional metrics for guidance, but macro F1 and the exit
 criteria are only considered measurable for classes that have enough verified
 labels. If no class qualifies, the report says so instead of printing a target
 as met.
+
+The schema-suggestion section reports valid suggestions, accepted-as-is rate,
+column precision/recall and type agreement. Acceptance is only reported as a
+Phase 4 exit criterion when every evaluated document has a verified label;
+otherwise the number is explicitly provisional.
 
 ## Training
 

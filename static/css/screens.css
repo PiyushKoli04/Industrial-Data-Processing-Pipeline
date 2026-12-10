@@ -2126,6 +2126,56 @@
   font-size: 12px;
 }
 
+.schema-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 14px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: var(--lilac-soft);
+  color: #32245f;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.schema-status[hidden] {
+  display: none;
+}
+
+.schema-status__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--lilac);
+}
+
+.schema-status--suggested {
+  background: var(--orange-soft);
+  color: #6d4300;
+}
+
+.schema-status--suggested .schema-status__dot {
+  background: var(--orange);
+}
+
+.schema-status--approved {
+  background: var(--mint-soft);
+  color: #23523a;
+}
+
+.schema-status--approved .schema-status__dot {
+  background: var(--success);
+}
+
+.schema-status__detail {
+  display: block;
+  margin-top: 3px;
+  opacity: 0.8;
+}
+
 .classification-hint {
   display: flex;
   align-items: flex-start;

@@ -16,8 +16,8 @@
       <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
       <p class="eyebrow">Processing mode</p>
       <h2>{{ settings.mode }}</h2>
-      <p>Documents are processed on this computer. The online adapter is intentionally not implemented in this phase.</p>
-      <span class="settings-badge"><span class="status-dot" aria-hidden="true"></span> No network calls</span>
+      <p>Documents are processed on this computer. Schema suggestions use deterministic offline rules by default; a local model must be configured explicitly, and hosted models stay disabled until enabled.</p>
+      <span class="settings-badge"><span class="status-dot" aria-hidden="true"></span> Offline by default</span>
     </section>
 
     <section class="settings-card settings-card--lilac">
@@ -44,6 +44,8 @@
         <div><dt>Upload limit</dt><dd>{{ settings.max_upload_mb }} MB</dd></div>
         <div><dt>Page limit</dt><dd>{{ settings.max_pages }}</dd></div>
         <div><dt>Low-confidence flag</dt><dd>Below {{ (settings.low_confidence_threshold * 100)|round|int }}%</dd></div>
+        <div><dt>Schema suggestions</dt><dd>{{ settings.suggester_status }}</dd></div>
+        <div><dt>Raw text to model</dt><dd>{{ "Enabled" if settings.suggestion_include_text else "Excluded" }}</dd></div>
         <div><dt>Data folder</dt><dd class="info-list__path">{{ settings.data_dir }}</dd></div>
       </dl>
     </section>

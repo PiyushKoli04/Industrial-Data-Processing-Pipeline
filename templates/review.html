@@ -282,6 +282,11 @@
 
     <p class="muted schema-template-hint" data-template-hint hidden></p>
 
+    <div class="schema-status" data-schema-status hidden role="status" aria-live="polite">
+      <span class="schema-status__dot" aria-hidden="true"></span>
+      <span data-schema-status-text></span>
+    </div>
+
     {% if document_type.is_unknown %}
       <div class="classification-hint" role="note">
         <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
@@ -296,7 +301,7 @@
     <div class="schema-actions">
       <button class="btn btn--dark" type="button" data-save-schema>
         <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
-        Save schema &amp; preview
+        Save &amp; approve schema
       </button>
       <button class="btn btn--light" type="button" data-add-sheet>
         <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>

@@ -49,6 +49,32 @@ def test_parse_labels_rejects_invalid_type_and_extra_keys():
         )
 
 
+def test_expected_schema_columns_require_mapped_sources():
+    payload = {
+        "path": "a.png",
+        "document_type": "invoice",
+        "schema_columns": [
+            {"header": "Note", "type": "text", "source": "constant:Imported"}
+        ],
+    }
+    with pytest.raises(LabelError):
+        parse_labels(json.dumps(payload))
+
+
+def test_schema_columns_roundtrip_through_write_labels(tmp_path):
+    labels = parse_labels(
+        '{"path": "a.png", "document_type": "invoice", "schema_columns": '
+        '[{"header": "Total", "type": "decimal", "source": "field:total"}]}'
+    )
+    path = tmp_path / "labels.jsonl"
+    write_labels(path, labels)
+
+    loaded = parse_labels(path.read_text(encoding="utf-8"))
+    assert loaded[0].schema_columns is not None
+    assert loaded[0].schema_columns[0].source == "field:total"
+    assert loaded[0].schema_columns[0].type == "decimal"
+
+
 def test_label_paths_cannot_be_absolute_or_escape_root():
     with pytest.raises(ValueError):
         DocumentLabel(path="C:\\secret.pdf", document_type="receipt")
