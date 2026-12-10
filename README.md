@@ -1,6 +1,6 @@
 # DocuSheet — Document to Excel
 
-offline-first document processing app. This repository currently contains **Phase 2 complete**, **Phase 3 code-complete** and **Phase 4 code-complete**: the versioned contracts, local ingestion → preprocessing → OCR pipeline, field/table extraction, review workspace, schema editing, validation, XLSX export, reusable templates, a deterministic document-type rules baseline, per-type extraction profiles, template matching, a labelling workflow, an evaluation harness, a gated classifier training path, and offline-first AI schema suggestions with mandatory approval.
+offline-first document processing app. This repository currently contains **Phase 2 complete**, **Phase 3 code-complete**, **Phase 4 code-complete** and **Phase 5 code-complete**: the versioned contracts, local ingestion → preprocessing → OCR pipeline, field/table extraction, review workspace, schema editing, validation, XLSX export, reusable templates, a deterministic document-type rules baseline, per-type extraction profiles, template matching, a labelling workflow, an evaluation harness, a gated classifier training path, offline-first AI schema suggestions with mandatory approval, and an opt-in online processing mode with explicit per-upload consent and offline fallback.
 
 Statistical classification is intentionally not trained yet. The labelled dataset has fewer than the required 30 verified samples per content type, so every class is reported as unsupported, the training script refuses to run, and no F1 target is claimed as met.
 
@@ -95,6 +95,35 @@ Phase 4 acceptance target remains pending until the labels are verified.
 - The expected schema columns in `labels/documents.jsonl` are provisional, like the Phase 3 labels. Suggestion acceptance is reported as provisional until those labels are verified.
 - No local or hosted model is bundled. The default path is rules only, and a missing model falls back to rules.
 - The hosted adapter is disabled by default and must be configured explicitly; the app never enables it on its own.
+
+## Phase 5 status
+
+**Working**
+
+- Formal `ProcessingAdapter` protocol, `AdapterHealth` and a small error hierarchy shared by both modes
+- The local ingestion → OCR → extraction pipeline now lives in `OfflineAdapter`; existing results are unchanged
+- `RemoteAdapter` validates the returned `DocumentResult` contract, maps network/auth/size/timeout/server errors and enforces the remote size limit before sending
+- FastAPI service with `POST /v1/process` and authenticated `GET /v1/health`, bearer-token auth using a constant-time comparison, and no unauthenticated processing route
+- The remote service reuses `OfflineAdapter`, so offline and online results share the same contract and extraction behaviour
+- Processing mode is persisted in SQLite and switchable in Settings; `APP_MODE` is only the initial default
+- Online uploads require a per-upload consent checkbox; the server rejects online uploads without it and records `consent_at`
+- A remote failure leaves the job `failed` with `fallback_available=1`; the user must explicitly request offline fallback, which requeues the stored upload locally
+- Remote retention defaults to `0`, deleting each upload immediately after processing; a positive window keeps only the source upload and is swept
+- Remote logs exclude document names, contents, tokens and results; the service exposes no docs/OpenAPI routes and sends no-store headers
+- Online jobs clearly explain that source page images are not stored because the contract has no image field
+- Integration test starts the service on loopback and compares offline versus remote results on the same fixture
+
+**Hosting**
+
+The remote service is host-agnostic. It binds to loopback by default and is
+documented for HTTPS termination by a reverse proxy; no deployment files are
+included. See [docs/online_mode.md](docs/online_mode.md).
+
+**Limitations**
+
+- Online jobs cannot show source page previews; the shared contract carries text, words, fields and tables only.
+- The remote service does not queue or persist results; the local app remains the system of record.
+- TLS and certificate management are the operator's responsibility at the deployment target.
 
 ## Run
 

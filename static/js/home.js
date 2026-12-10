@@ -26,9 +26,29 @@
   const uploadCount = document.getElementById("upload-count");
   const clearFiles = document.getElementById("clear-files");
   const maxMb = Number(uploadCard?.getAttribute("data-max-mb") || 50);
-  const maxBytes = maxMb * 1024 * 1024;
+  const remoteMaxMb = Number(
+    uploadCard?.getAttribute("data-remote-max-mb") || maxMb
+  );
+  const mode = uploadCard?.getAttribute("data-processing-mode") || "offline";
+  const isOnline = mode === "online";
+  const effectiveMaxMb = isOnline
+    ? Math.max(1, Math.min(maxMb, remoteMaxMb || maxMb))
+    : maxMb;
+  const maxBytes = effectiveMaxMb * 1024 * 1024;
+  const consentCheckbox = document.getElementById("online-consent");
   const MAX_FILES = 10;
   let selectedFiles = [];
+
+  function defaultUploadNote() {
+    if (isOnline) {
+      return `PDF, JPG, PNG, TIF or TIFF · up to ${effectiveMaxMb} MB per file · sent to the online service only after consent.`;
+    }
+    return `PDF, JPG, PNG, TIF or TIFF · up to ${effectiveMaxMb} MB per file · processed locally.`;
+  }
+
+  function consentGiven() {
+    return !isOnline || Boolean(consentCheckbox?.checked);
+  }
 
   const STATUS = {
     queued: { label: "Queued", tone: "lilac", icon: "clock" },
@@ -99,7 +119,7 @@
             ${icon(meta.icon, spinning.trim())}
             ${escapeHtml(meta.label)}
           </span>
-          <span class="file-type">${escapeHtml((job.file_ext || "").toUpperCase())}</span>
+          <span class="file-type">${escapeHtml(job.mode_label || "Offline")} · ${escapeHtml((job.file_ext || "").toUpperCase())}</span>
         </div>
         <div class="job-card__body">
           <span class="file-mark" aria-hidden="true">${icon("file")}</span>
@@ -254,7 +274,11 @@
     const count = selectedFiles.length;
     if (startUpload) {
       startUpload.hidden = count === 0;
-      startUpload.disabled = false;
+      startUpload.disabled = count === 0 || !consentGiven();
+      startUpload.title =
+        count > 0 && !consentGiven()
+          ? "Tick the consent box before uploading."
+          : "";
     }
     if (clearFiles) clearFiles.hidden = count === 0;
     if (uploadCount) {
@@ -274,7 +298,7 @@
         return;
       }
       if (file.size > maxBytes) {
-        rejected.push({ name: file.name, reason: `over ${maxMb} MB` });
+        rejected.push({ name: file.name, reason: `over ${effectiveMaxMb} MB` });
         return;
       }
       if (file.size === 0) {
@@ -298,7 +322,7 @@
     } else if (rejected.length) {
       uploadNote.textContent = `No valid files selected. ${rejected[0].name} was skipped: ${rejected[0].reason}.`;
     } else {
-      uploadNote.textContent = `PDF, JPG, PNG, TIF or TIFF · up to ${maxMb} MB total · processed locally.`;
+      uploadNote.textContent = defaultUploadNote();
     }
 
     if (rejected.length) {
@@ -314,11 +338,21 @@
     selectedFiles = [];
     if (fileInput) fileInput.value = "";
     renderSelectedFiles();
-    uploadNote.textContent = `PDF, JPG, PNG, TIF or TIFF · up to ${maxMb} MB total · processed locally.`;
+    uploadNote.textContent = defaultUploadNote();
   }
 
   async function uploadSelectedFiles() {
     if (!selectedFiles.length) return;
+    if (!consentGiven()) {
+      uploadNote.textContent =
+        "Online processing needs your explicit consent before any upload. Tick the consent box first.";
+      window.DocuSheet?.showToast(
+        "Tick the consent box before uploading in online mode.",
+        "error"
+      );
+      if (consentCheckbox) consentCheckbox.focus();
+      return;
+    }
     if (startUpload) {
       startUpload.disabled = true;
       startUpload.innerHTML = '<svg class="icon icon--spin" aria-hidden="true"><use href="#i-loader"></use></svg><span>Uploading…</span>';
@@ -328,6 +362,7 @@
 
     const body = new FormData();
     selectedFiles.forEach((file) => body.append("files", file, file.name));
+    if (isOnline) body.append("consent", "1");
 
     try {
       const response = await window.DocuSheet.apiFetch("/api/documents", {
@@ -349,7 +384,7 @@
       }
 
       window.DocuSheet.showToast(
-        `Queued ${jobs.length} document${jobs.length === 1 ? "" : "s"} for local processing.`
+        `Queued ${jobs.length} document${jobs.length === 1 ? "" : "s"} for ${isOnline ? "online" : "local"} processing.`
       );
       if (errors.length) {
         window.DocuSheet.showToast(
@@ -365,12 +400,24 @@
       window.DocuSheet?.showToast(error.message || "The upload failed.", "error");
       if (selectedFiles.length) {
         if (startUpload) {
-          startUpload.disabled = false;
+          startUpload.disabled = !consentGiven();
           startUpload.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg><span>Upload ${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"}</span>`;
         }
       }
       if (chooseButton) chooseButton.disabled = false;
     }
+  }
+
+  if (consentCheckbox) {
+    consentCheckbox.addEventListener("change", () => {
+      renderSelectedFiles();
+      if (consentCheckbox.checked && selectedFiles.length) {
+        uploadNote.textContent = `${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"} ready. Consent is recorded for this upload.`;
+      } else if (!consentCheckbox.checked && selectedFiles.length) {
+        uploadNote.textContent =
+          "Consent is required before these files can be sent to the online service.";
+      }
+    });
   }
 
   if (chooseButton && fileInput) {

@@ -11,9 +11,10 @@ from config import load_settings
 from db import close_db, init_db
 from routes import api_bp, pages_bp
 from services.formatting import confidence_label, format_created, status_meta
+from services.processing_mode import current_processing_mode, remote_configuration
 from services.storage import ensure_data_dirs
 
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 
 
 def create_app(test_config: dict | None = None) -> Flask:
@@ -49,6 +50,15 @@ def create_app(test_config: dict | None = None) -> Flask:
         HOSTED_LLM_MODEL=settings.hosted_llm_model,
         HOSTED_LLM_API_KEY=settings.hosted_llm_api_key,
         HOSTED_LLM_TIMEOUT=settings.hosted_llm_timeout,
+        APP_MODE=settings.app_mode,
+        REMOTE_SERVICE_URL=settings.remote_service_url,
+        REMOTE_SERVICE_TOKEN=settings.remote_service_token,
+        REMOTE_TIMEOUT=settings.remote_timeout,
+        REMOTE_CONNECT_TIMEOUT=settings.remote_connect_timeout,
+        REMOTE_HEALTH_TIMEOUT=settings.remote_health_timeout,
+        REMOTE_MAX_UPLOAD_MB=settings.remote_max_upload_mb,
+        REMOTE_RETENTION_HOURS=settings.remote_retention_hours,
+        REMOTE_VERIFY_TLS=settings.remote_verify_tls,
     )
     if test_config:
         app.config.update(test_config)
@@ -115,6 +125,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             active_nav = "stats"
         elif endpoint.startswith("pages.settings"):
             active_nav = "settings"
+        remote = remote_configuration()
         return {
             "active_nav": active_nav,
             "app_name": app.config["APP_NAME"],
@@ -122,6 +133,11 @@ def create_app(test_config: dict | None = None) -> Flask:
             "app_version": app.config["APP_VERSION"],
             "max_upload_mb": app.config["MAX_UPLOAD_MB"],
             "current_year": date.today().year,
+            "processing_mode": current_processing_mode(),
+            "remote_configured": remote["configured"],
+            "remote_host": remote["host"],
+            "remote_retention_hours": remote["retention_hours"],
+            "remote_max_upload_mb": remote["max_upload_mb"],
         }
 
     @app.errorhandler(403)
@@ -176,7 +192,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 "error.html",
                 code=500,
                 title="Something went wrong",
-                message="The local server hit an unexpected error. No document data was sent anywhere.",
+                message="The local server hit an unexpected error. The document was not sent anywhere unless online processing was explicitly enabled for this upload.",
             ),
             500,
         )

@@ -13,11 +13,13 @@ from services.formatting import (
     confidence_label,
     document_type_meta,
     format_created,
+    processing_mode_label,
     status_meta,
 )
 from services.labels import LabelError, load_labels
 from services.ocr import find_tesseract, ocria_model_status
-from services.storage import UnsafePathError, safe_join
+from services.processing_mode import current_processing_mode, remote_configuration
+from services.storage import UnsafePathError, safe_job_dir, safe_join
 
 bp = Blueprint("pages", __name__)
 
@@ -90,6 +92,11 @@ def _job_artifacts(job: dict) -> tuple[dict | None, list[dict]]:
     if result is None:
         return None, []
 
+    try:
+        pages_dir = safe_job_dir(current_app.config["PATHS"]["pages"], job["id"])
+    except (UnsafePathError, KeyError):
+        pages_dir = None
+
     pages: list[dict] = []
     for raw_page in result.get("pages", []):
         try:
@@ -115,10 +122,20 @@ def _job_artifacts(job: dict) -> tuple[dict | None, list[dict]]:
             engine_label = "Embedded PDF text"
         elif engine in {"ocria-nano", "ocria", "liteparse"}:
             engine_label = "OCRia-nano OCR (handwriting)"
+        elif engine == "remote":
+            engine_label = "Online service"
         else:
             engine_label = "Tesseract OCR"
             if psm:
                 engine_label += f" · PSM {psm}"
+
+        image_available = False
+        thumb_available = False
+        if pages_dir is not None:
+            image_available = (pages_dir / f"page-{number:03d}.png").is_file()
+            thumb_available = (
+                pages_dir / f"page-{number:03d}-thumb.png"
+            ).is_file()
 
         pages.append(
             {
@@ -132,14 +149,24 @@ def _job_artifacts(job: dict) -> tuple[dict | None, list[dict]]:
                 "engine": engine,
                 "engine_label": engine_label,
                 "skew_angle": page_meta.get("skew_angle", 0.0),
-                "image_url": url_for(
-                    "api.job_page", job_id=job["id"], page_number=number
+                "image_available": image_available,
+                "thumb_available": thumb_available,
+                "image_url": (
+                    url_for(
+                        "api.job_page", job_id=job["id"], page_number=number
+                    )
+                    if image_available
+                    else None
                 ),
-                "thumb_url": url_for(
-                    "api.job_page",
-                    job_id=job["id"],
-                    page_number=number,
-                    thumb=1,
+                "thumb_url": (
+                    url_for(
+                        "api.job_page",
+                        job_id=job["id"],
+                        page_number=number,
+                        thumb=1,
+                    )
+                    if thumb_available
+                    else None
                 ),
             }
         )
@@ -165,15 +192,33 @@ def job_detail(job_id: str):
         abort(404)
 
     result, page_items = _job_artifacts(job)
-
-    message = {
-        "queued": "This document is waiting for the local worker. This page updates automatically.",
-        "processing": "The local worker is reading pages and extracting text. This page updates automatically.",
+    mode = str(job.get("processing_mode") or "offline").strip().lower()
+    if mode not in {"offline", "online"}:
+        mode = "offline"
+    messages = {
+        "queued": (
+            "This document is waiting for the online worker. The file has "
+            "already been queued locally and will be uploaded only when the "
+            "worker starts."
+            if mode == "online"
+            else "This document is waiting for the local worker. This page updates automatically."
+        ),
+        "processing": (
+            "The consented upload is being processed by the online service. "
+            "This page updates automatically."
+            if mode == "online"
+            else "The local worker is reading pages and extracting text. "
+            "This page updates automatically."
+        ),
         "review": "Extraction is complete. Review the values, adjust the schema and export to Excel.",
         "exported": "A workbook has been exported. Edit values or re-export at any time.",
         "failed": job.get("error") or "This document could not be processed.",
         "expired": "Source files were removed after the retention period.",
-    }.get(job["status"], "No further detail is available yet.")
+    }
+    message = messages.get(job["status"], "No further detail is available yet.")
+    images_available = any(
+        bool(page.get("image_available")) for page in page_items
+    )
 
     return render_template(
         "job_detail.html",
@@ -185,6 +230,10 @@ def job_detail(job_id: str):
         result=result,
         pages=page_items,
         document_type=_document_type_meta(result),
+        processing_mode=mode,
+        mode_label=processing_mode_label(mode),
+        fallback_available=bool(job.get("fallback_available")),
+        images_available=images_available,
     )
 
 
@@ -197,6 +246,9 @@ def review(job_id: str):
     if result is None:
         return redirect(url_for("pages.job_detail", job_id=job_id))
 
+    mode = str(job.get("processing_mode") or "offline").strip().lower()
+    if mode not in {"offline", "online"}:
+        mode = "offline"
     return render_template(
         "review.html",
         job=job,
@@ -206,6 +258,11 @@ def review(job_id: str):
         result=result,
         pages=page_items,
         document_type=_document_type_meta(result),
+        processing_mode=mode,
+        mode_label=processing_mode_label(mode),
+        images_available=any(
+            bool(page.get("image_available")) for page in page_items
+        ),
         low_confidence_threshold=float(
             current_app.config["LOW_CONFIDENCE_THRESHOLD"]
         ),
@@ -302,10 +359,20 @@ def settings():
         ocr_path = str(tesseract) if tesseract else "Set TESSERACT_CMD"
         ocr_backend = "tesseract" if tesseract else "tesseract (not found)"
 
+    mode = current_processing_mode()
+    remote = remote_configuration()
     return render_template(
         "settings.html",
         settings={
-            "mode": "Offline",
+            "mode": "Online" if mode == "online" else "Offline",
+            "mode_key": mode,
+            "remote": remote,
+            "remote_token_configured": bool(
+                str(current_app.config.get("REMOTE_SERVICE_TOKEN") or "").strip()
+            ),
+            "remote_verify_tls": bool(
+                current_app.config.get("REMOTE_VERIFY_TLS", True)
+            ),
             "ocr_engine": ocr_engine,
             "ocr_path": ocr_path,
             "ocr_backend": ocr_backend,

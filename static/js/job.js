@@ -42,10 +42,20 @@
 
         if (data.status === "queued") {
           if (title) title.textContent = "Waiting for the worker";
-          if (copy) copy.textContent = "The local worker will start as soon as the current document is finished.";
+          if (copy) {
+            copy.textContent =
+              data.processing_mode === "online"
+                ? "The consented upload is queued for the online service. If the service fails, you will be asked before any offline fallback."
+                : "The local worker will start as soon as the current document is finished.";
+          }
         } else if (data.status === "processing") {
           if (title) title.textContent = "Reading your document";
-          if (copy) copy.textContent = "Pages are being straightened, cleaned and read locally. You can leave this tab open.";
+          if (copy) {
+            copy.textContent =
+              data.processing_mode === "online"
+                ? "The online service is processing the consented upload. You can leave this tab open."
+                : "Pages are being straightened, cleaned and read locally. You can leave this tab open.";
+          }
         }
 
         if (data.status === "review" || data.status === "failed" || data.status === "exported") {
@@ -60,6 +70,50 @@
 
     window.setTimeout(poll, 500);
     window.addEventListener("beforeunload", () => window.clearTimeout(timer));
+  }
+
+  const fallbackButton = root.querySelector("[data-fallback-job]");
+  if (fallbackButton) {
+    fallbackButton.addEventListener("click", async () => {
+      const jobIdValue = fallbackButton.getAttribute("data-fallback-job") || jobId;
+      if (!jobIdValue) return;
+      const confirmed = window.confirm(
+        "Process this stored upload offline on this computer? Nothing will be uploaded. The online result was not produced."
+      );
+      if (!confirmed) return;
+
+      fallbackButton.disabled = true;
+      fallbackButton.innerHTML =
+        '<svg class="icon icon--spin" aria-hidden="true"><use href="#i-loader"></use></svg>Starting the local worker…';
+      try {
+        const response = await window.DocuSheet.apiFetch(
+          `/api/jobs/${encodeURIComponent(jobIdValue)}/fallback`,
+          {
+            method: "POST",
+            headers: { Accept: "application/json" }
+          }
+        );
+        if (!response.ok) {
+          let data = {};
+          try {
+            data = await response.json();
+          } catch (error) {
+            data = {};
+          }
+          throw new Error(data.error || "The offline fallback could not start.");
+        }
+        window.DocuSheet?.showToast("Offline fallback started.");
+        window.location.reload();
+      } catch (error) {
+        window.DocuSheet?.showToast(
+          error.message || "The offline fallback could not start.",
+          "error"
+        );
+        fallbackButton.disabled = false;
+        fallbackButton.innerHTML =
+          '<svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>Process offline instead';
+      }
+    });
   }
 
   const pageButtons = Array.from(document.querySelectorAll("[data-page-select]"));

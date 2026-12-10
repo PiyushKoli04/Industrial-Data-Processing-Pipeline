@@ -6,7 +6,7 @@
       <svg class="icon{% if job.status == 'processing' %} icon--spin{% endif %}" aria-hidden="true"><use href="#i-{{ meta.icon }}"></use></svg>
       {{ meta.label }}
     </span>
-    <span class="file-type">{{ job.file_ext|upper }}</span>
+    <span class="file-type">{{ 'Online' if job.processing_mode == 'online' else 'Offline' }} · {{ job.file_ext|upper }}</span>
   </div>
 
   <div class="job-card__body">

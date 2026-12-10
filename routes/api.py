@@ -12,12 +12,18 @@ from flask import Blueprint, current_app, jsonify, request, send_file
 from pydantic import ValidationError
 from werkzeug.utils import secure_filename
 
+from adapters import AdapterError, RemoteAdapter
 from db import create_job, get_db, get_job, list_jobs, update_job
 from schemas import DocumentResult, OutputSchema
 from services.excel_generator import export_workbook
 from services.formatting import job_to_dict
 from services.ingestion import IngestionError, validate_document_file
 from services.ocr import find_tesseract, ocria_model_status
+from services.processing_mode import (
+    current_processing_mode,
+    remote_configuration,
+    save_processing_mode,
+)
 from services.results import load_result, write_result
 from services.runner import enqueue_job
 from services.schema_suggester import (
@@ -178,8 +184,63 @@ def _suggester_check() -> dict[str, str]:
     }
 
 
+def _remote_adapter() -> RemoteAdapter:
+    return RemoteAdapter(
+        base_url=str(current_app.config.get("REMOTE_SERVICE_URL") or ""),
+        token=str(current_app.config.get("REMOTE_SERVICE_TOKEN") or ""),
+        timeout=float(current_app.config.get("REMOTE_TIMEOUT", 120)),
+        connect_timeout=float(current_app.config.get("REMOTE_CONNECT_TIMEOUT", 5)),
+        health_timeout=float(current_app.config.get("REMOTE_HEALTH_TIMEOUT", 5)),
+        max_upload_bytes=int(current_app.config["REMOTE_MAX_UPLOAD_MB"])
+        * 1024
+        * 1024,
+        verify=bool(current_app.config.get("REMOTE_VERIFY_TLS", True)),
+    )
+
+
+def _remote_check(mode: str) -> dict[str, str]:
+    remote = remote_configuration()
+    if not remote["configured"]:
+        return {
+            "key": "remote_service",
+            "label": "Online service",
+            "status": "error" if mode == "online" else "warning",
+            "detail": str(remote["reason"]),
+        }
+    if mode == "offline":
+        return {
+            "key": "remote_service",
+            "label": "Online service",
+            "status": "ok",
+            "detail": (
+                f"Configured at {remote['host']}. Offline mode is active, so "
+                "no network calls are made."
+            ),
+        }
+
+    try:
+        health = _remote_adapter().health()
+    except AdapterError as exc:
+        return {
+            "key": "remote_service",
+            "label": "Online service",
+            "status": "error",
+            "detail": str(exc),
+        }
+
+    latency = f" ({health.latency_ms} ms)" if health.latency_ms is not None else ""
+    return {
+        "key": "remote_service",
+        "label": "Online service",
+        "status": "ok" if health.ok else "error",
+        "detail": f"{health.detail}{latency}",
+    }
+
+
 def health_snapshot() -> dict[str, object]:
     checks: list[dict[str, str]] = []
+    mode = current_processing_mode()
+    remote = remote_configuration()
 
     try:
         get_db().execute("SELECT 1").fetchone()
@@ -242,8 +303,12 @@ def health_snapshot() -> dict[str, object]:
         if ocria_available or backend != "auto":
             checks.append(_ocria_check(required=backend != "auto"))
     checks.append(_suggester_check())
+    if mode == "online" or remote["configured"]:
+        checks.append(_remote_check(mode))
 
     required = {"database", "storage", "font"}
+    if mode == "online":
+        required.add("remote_service")
     required_ok = all(
         check["status"] == "ok" for check in checks if check["key"] in required
     )
@@ -255,7 +320,7 @@ def health_snapshot() -> dict[str, object]:
     return {
         "status": overall,
         "version": current_app.config["APP_VERSION"],
-        "mode": "offline",
+        "mode": mode,
         "checked_at": datetime.now().isoformat(timespec="seconds"),
         "checks": checks,
     }
@@ -290,11 +355,79 @@ def health():
     return jsonify(health_snapshot())
 
 
+@bp.get("/remote/health")
+def remote_health():
+    remote = remote_configuration()
+    if not remote["configured"]:
+        return _json_error(str(remote["reason"]), 400)
+    try:
+        adapter = _remote_adapter()
+        status = adapter.health()
+    except AdapterError as exc:
+        return jsonify(
+            {
+                "ok": False,
+                "detail": str(exc),
+                "host": remote["host"],
+                "version": None,
+                "latency_ms": None,
+            }
+        )
+    return jsonify(
+        {
+            "ok": status.ok,
+            "detail": status.detail,
+            "host": remote["host"],
+            "version": status.version,
+            "latency_ms": status.latency_ms,
+            "retention_hours": remote["retention_hours"],
+        }
+    )
+
+
+@bp.post("/settings/mode")
+def update_processing_mode():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _json_error("Send a JSON object containing a mode.")
+    mode = str(payload.get("mode") or "").strip().lower()
+    if mode not in {"offline", "online"}:
+        return _json_error("Processing mode must be offline or online.")
+    if mode == "online":
+        remote = remote_configuration()
+        if not remote["configured"]:
+            return _json_error(
+                f"{remote['reason']} Configure the online service before "
+                "switching modes.",
+                400,
+            )
+    try:
+        save_processing_mode(mode)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    return jsonify(
+        {
+            "mode": mode,
+            "processing_mode": mode,
+            "remote": remote_configuration(),
+        }
+    )
+
+
 def _job_stage(job: dict) -> str:
+    mode = str(job.get("processing_mode") or "offline")
     if job["status"] == "queued":
+        if mode == "online":
+            return "Waiting for the online worker"
         return "Waiting for the local worker"
     if job["status"] == "processing":
         progress = int(job.get("progress") or 0)
+        if mode == "online":
+            if progress < 20:
+                return "Preparing the consented upload"
+            if progress < 90:
+                return "Waiting for the online service"
+            return "Saving the online result"
         if progress < 10:
             return "Validating the document"
         if progress < 90:
@@ -303,6 +436,8 @@ def _job_stage(job: dict) -> str:
     if job["status"] == "review":
         return "Text extraction complete"
     if job["status"] == "failed":
+        if job.get("fallback_available"):
+            return "Waiting for your offline fallback decision"
         return "Processing stopped"
     return "Ready"
 
@@ -693,9 +828,36 @@ def upload_documents():
             f"Upload up to {MAX_FILES_PER_UPLOAD} files at a time.", 400
         )
 
+    processing_mode = current_processing_mode()
+    consent_at = None
+    if processing_mode == "online":
+        remote = remote_configuration()
+        if not remote["configured"]:
+            return _json_error(
+                f"Online mode is active but the remote service is not ready. "
+                f"{remote['reason']} Switch to offline mode in Settings.",
+                503,
+            )
+        consent = str(request.form.get("consent") or "").strip().lower()
+        if consent not in {"1", "true", "yes", "on"}:
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            "Online processing needs your explicit consent "
+                            "before any upload."
+                        ),
+                        "consent_required": True,
+                    }
+                ),
+                400,
+            )
+        consent_at = datetime.now().isoformat(timespec="seconds")
+
     paths = current_app.config["PATHS"]
     max_bytes = int(current_app.config["MAX_UPLOAD_MB"]) * 1024 * 1024
     max_pages = int(current_app.config["MAX_PAGES"])
+    remote_max_bytes = int(current_app.config["REMOTE_MAX_UPLOAD_MB"]) * 1024 * 1024
     app = current_app._get_current_object()
 
     created: list[dict] = []
@@ -725,6 +887,12 @@ def upload_documents():
             actual_size = target.stat().st_size
             if actual_size != declared_size:
                 validate_upload_metadata(original_name, actual_size, max_bytes)
+            if processing_mode == "online" and actual_size > remote_max_bytes:
+                raise InvalidUploadError(
+                    "The online service accepts files up to "
+                    f"{remote_max_bytes // (1024 * 1024)} MB. Switch to "
+                    "offline mode for larger files."
+                )
 
             validate_document_file(
                 target,
@@ -732,7 +900,13 @@ def upload_documents():
                 max_bytes=max_bytes,
                 max_pages=max_pages,
             )
-            job = create_job(job_id, safe_name, extension)
+            job = create_job(
+                job_id,
+                safe_name,
+                extension,
+                processing_mode=processing_mode,
+                consent_at=consent_at,
+            )
             enqueue_job(app, job_id)
             current_job = get_job(job_id) or job
             created.append(job_to_dict(current_job))
@@ -749,10 +923,42 @@ def upload_documents():
         "jobs": created,
         "count": len(created),
         "errors": errors,
+        "processing_mode": processing_mode,
     }
     if not created:
         return jsonify(payload), 400
     return jsonify(payload), 201
+
+
+@bp.post("/jobs/<job_id>/fallback")
+def fallback_job(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    if job["status"] != "failed" or not job.get("fallback_available"):
+        return _json_error(
+            "No offline fallback is waiting for this job.", 409
+        )
+
+    update_job(
+        job_id,
+        status="queued",
+        progress=0,
+        error=None,
+        fallback_available=0,
+        processing_mode="offline",
+        result_path=None,
+    )
+    enqueue_job(current_app._get_current_object(), job_id)
+    current_job = get_job(job_id) or job
+    payload = job_to_dict(current_job)
+    payload.update(
+        {
+            "stage": _job_stage(current_job),
+            "result_ready": bool(current_job.get("result_path")),
+        }
+    )
+    return jsonify(payload)
 
 
 @bp.get("/jobs/<job_id>")

@@ -52,7 +52,7 @@ def test_health_endpoint(client):
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["mode"] == "offline"
-    assert payload["version"] == "0.5.0"
+    assert payload["version"] == "0.6.0"
     checks = {check["key"]: check for check in payload["checks"]}
     assert checks["database"]["status"] == "ok"
     assert checks["storage"]["status"] == "ok"

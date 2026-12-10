@@ -71,8 +71,15 @@ def confidence_label(value: float | None) -> str:
     return f"{round(float(value) * 100)}% confidence"
 
 
+def processing_mode_label(mode: str | None) -> str:
+    return "Online" if str(mode or "offline").strip().lower() == "online" else "Offline"
+
+
 def job_to_dict(job: dict[str, Any]) -> dict[str, Any]:
     meta = status_meta(job["status"])
+    mode = str(job.get("processing_mode") or "offline").strip().lower()
+    if mode not in {"offline", "online"}:
+        mode = "offline"
     return {
         "id": job["id"],
         "file_name": job["file_name"],
@@ -89,5 +96,9 @@ def job_to_dict(job: dict[str, Any]) -> dict[str, Any]:
         "created_label": format_created(job["created_at"]),
         "error": job["error"],
         "is_sample": bool(job["is_sample"]),
+        "processing_mode": mode,
+        "mode_label": processing_mode_label(mode),
+        "fallback_available": bool(job.get("fallback_available")),
+        "consent_at": job.get("consent_at"),
         "href": f"/jobs/{job['id']}",
     }

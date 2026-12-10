@@ -32,6 +32,117 @@
 
   const dialog = document.getElementById("health-dialog");
   const healthContent = document.getElementById("health-content");
+  const modeCard = document.getElementById("mode-card");
+  const modeTitle = document.getElementById("mode-title");
+  const modeCopy = document.getElementById("mode-copy");
+  const modeBadge = document.getElementById("mode-badge");
+  const modeStatus = document.getElementById("mode-status");
+  const modeButtons = Array.from(document.querySelectorAll("[data-mode-choice]"));
+  const remoteHealthButton = document.querySelector("[data-remote-health]");
+  const remoteHealthResult = document.getElementById("remote-health-result");
+  const remoteConfigured =
+    modeCard?.getAttribute("data-remote-configured") === "true";
+
+  function restoreModeButtons() {
+    modeButtons.forEach((option) => {
+      option.disabled =
+        option.getAttribute("data-mode-choice") === "online" && !remoteConfigured;
+    });
+  }
+
+  async function changeProcessingMode(button) {
+    const mode = button.getAttribute("data-mode-choice");
+    if (!mode || button.disabled) return;
+    if (button.getAttribute("aria-pressed") === "true") return;
+
+    modeButtons.forEach((option) => {
+      option.disabled = true;
+    });
+    if (modeStatus) modeStatus.textContent = `Switching to ${mode} mode…`;
+
+    try {
+      const response = await apiFetch("/api/settings/mode", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
+        body: JSON.stringify({ mode })
+      });
+      let data = {};
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = {};
+      }
+      if (!response.ok) {
+        throw new Error(data.error || "Could not change the processing mode.");
+      }
+
+      const online = mode === "online";
+      if (modeTitle) modeTitle.textContent = online ? "Online" : "Offline";
+      if (modeCopy) {
+        modeCopy.textContent = online
+          ? "Files are sent to the online service only after you tick the consent box on each upload. Results use the same DocumentResult v1 contract as offline mode."
+          : "Documents are processed on this computer. Nothing is uploaded. Switch to online mode only if a remote service is configured and you are ready to consent to each upload.";
+      }
+      if (modeBadge) {
+        modeBadge.innerHTML = `<span class="status-dot" aria-hidden="true"></span> ${online ? "Online · consent required" : "Offline by default"}`;
+      }
+      modeButtons.forEach((option) => {
+        const active = option.getAttribute("data-mode-choice") === mode;
+        option.classList.toggle("is-active", active);
+        option.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      restoreModeButtons();
+      if (modeCard) modeCard.setAttribute("data-processing-mode", mode);
+      if (modeStatus) modeStatus.textContent = `Saved. ${online ? "Each upload now asks for consent." : "No documents will be uploaded."}`;
+      showToast(online ? "Online mode enabled. Consent is required for every upload." : "Offline mode enabled.");
+      window.setTimeout(() => window.location.reload(), 700);
+    } catch (error) {
+      restoreModeButtons();
+      if (modeStatus) modeStatus.textContent = error.message || "Could not change the processing mode.";
+      showToast(error.message || "Could not change the processing mode.", "error");
+    }
+  }
+
+  async function testRemoteHealth() {
+    if (!remoteHealthButton || !remoteHealthResult) return;
+    remoteHealthResult.textContent = "Testing the online service…";
+    remoteHealthResult.className = "remote-health";
+    remoteHealthButton.disabled = true;
+    try {
+      const response = await apiFetch("/api/remote/health", {
+        headers: { Accept: "application/json" }
+      });
+      let data = {};
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = {};
+      }
+      if (!response.ok) {
+        throw new Error(data.error || "The online service check failed.");
+      }
+      const latency =
+        data.latency_ms !== null && data.latency_ms !== undefined
+          ? ` (${data.latency_ms} ms)`
+          : "";
+      remoteHealthResult.className = `remote-health ${data.ok ? "remote-health--ok" : "remote-health--error"}`;
+      const version = data.version ? ` · service ${data.version}` : "";
+      remoteHealthResult.textContent = `${data.detail || "No detail"}${latency}${version}`;
+      showToast(
+        data.ok ? "Online service is reachable." : "Online service is not ready.",
+        data.ok ? "default" : "error"
+      );
+    } catch (error) {
+      remoteHealthResult.className = "remote-health remote-health--error";
+      remoteHealthResult.textContent = error.message || "The online service check failed.";
+      showToast("Online service check failed.", "error");
+    } finally {
+      remoteHealthButton.disabled = false;
+    }
+  }
 
   function healthRow(check) {
     const row = document.createElement("div");
@@ -68,7 +179,7 @@
       const summary = document.createElement("p");
       summary.className = `health-summary health-summary--${data.status || "error"}`;
       const labels = {
-        ok: "All checks passed. Local document processing is ready.",
+        ok: `All checks passed. ${data.mode === "online" ? "Online document processing is ready." : "Local document processing is ready."}`,
         attention: "Core checks passed. OCR needs attention before scanned documents can be processed.",
         error: "One or more required checks failed."
       };
@@ -119,6 +230,20 @@
     if (healthTrigger) {
       event.preventDefault();
       openHealthDialog();
+      return;
+    }
+
+    const modeTrigger = event.target.closest("[data-mode-choice]");
+    if (modeTrigger) {
+      event.preventDefault();
+      changeProcessingMode(modeTrigger);
+      return;
+    }
+
+    const remoteTrigger = event.target.closest("[data-remote-health]");
+    if (remoteTrigger) {
+      event.preventDefault();
+      testRemoteHealth();
       return;
     }
 

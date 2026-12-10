@@ -33,8 +33,12 @@
     </nav>
 
     <div class="rail-foot">
-      <p class="offline-pill"><span class="status-dot" aria-hidden="true"></span> Offline mode</p>
-      <p class="rail-note">Documents stay on this device. Nothing is uploaded.</p>
+      <p class="offline-pill{% if processing_mode == 'online' %} offline-pill--online{% endif %}"><span class="status-dot" aria-hidden="true"></span> {{ 'Online mode' if processing_mode == 'online' else 'Offline mode' }}</p>
+      {% if processing_mode == 'online' %}
+        <p class="rail-note">Uploads are sent only with your consent. Remote host: {{ remote_host or 'not configured' }}.</p>
+      {% else %}
+        <p class="rail-note">Documents stay on this device. Nothing is uploaded.</p>
+      {% endif %}
     </div>
   </div>
 </aside>

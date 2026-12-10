@@ -7,17 +7,51 @@
     <div>
       <p class="eyebrow">Local configuration</p>
       <h1>Settings</h1>
-      <p class="page-intro">A read-only view of this local build. Editable settings arrive in a later phase.</p>
+      <p class="page-intro">Processing mode, online-service details and the local pipeline. Online mode is opt-in per upload and needs explicit consent.</p>
     </div>
   </header>
 
   <div class="settings-grid">
-    <section class="settings-card settings-card--dark">
+    <section class="settings-card settings-card--dark" id="mode-card" data-processing-mode="{{ settings.mode_key }}" data-remote-configured="{{ 'true' if settings.remote.configured else 'false' }}">
       <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
       <p class="eyebrow">Processing mode</p>
-      <h2>{{ settings.mode }}</h2>
-      <p>Documents are processed on this computer. Schema suggestions use deterministic offline rules by default; a local model must be configured explicitly, and hosted models stay disabled until enabled.</p>
-      <span class="settings-badge"><span class="status-dot" aria-hidden="true"></span> Offline by default</span>
+      <h2 id="mode-title">{{ settings.mode }}</h2>
+      <p id="mode-copy">
+        {% if settings.mode_key == 'online' %}
+          Files are sent to the online service only after you tick the consent box on each upload. Results use the same DocumentResult v1 contract as offline mode.
+        {% else %}
+          Documents are processed on this computer. Nothing is uploaded. Switch to online mode only if a remote service is configured and you are ready to consent to each upload.
+        {% endif %}
+      </p>
+      <div class="mode-switch" role="group" aria-label="Processing mode">
+        <button class="mode-option{% if settings.mode_key == 'offline' %} is-active{% endif %}" type="button" data-mode-choice="offline" aria-pressed="{{ 'true' if settings.mode_key == 'offline' else 'false' }}">Offline</button>
+        <button class="mode-option{% if settings.mode_key == 'online' %} is-active{% endif %}" type="button" data-mode-choice="online" aria-pressed="{{ 'true' if settings.mode_key == 'online' else 'false' }}"{% if not settings.remote.configured %} disabled title="Configure REMOTE_SERVICE_URL and REMOTE_SERVICE_TOKEN first"{% endif %}>Online</button>
+      </div>
+      <span class="settings-badge" id="mode-badge"><span class="status-dot" aria-hidden="true"></span> {{ 'Online · consent required' if settings.mode_key == 'online' else 'Offline by default' }}</span>
+      <p class="mode-status" id="mode-status" aria-live="polite"></p>
+      {% if not settings.remote.configured %}
+        <p class="mode-help" id="online-unavailable">{{ settings.remote.reason }} Set these values in <code>.env</code>, then restart the app.</p>
+      {% endif %}
+    </section>
+
+    <section class="settings-card" id="remote-card">
+      <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span>
+      <p class="eyebrow">Online service</p>
+      <h2>{{ 'Configured' if settings.remote.configured else 'Not configured' }}</h2>
+      <p>{{ settings.remote.reason }} The access token is never shown here. Use HTTPS in production, and confirm the service's retention policy before consenting to uploads.</p>
+      <dl class="info-list">
+        <div><dt>Host</dt><dd class="info-list__path">{{ settings.remote.host or 'Not set' }}</dd></div>
+        <div><dt>Token</dt><dd>{{ 'Configured' if settings.remote_token_configured else 'Not set' }}</dd></div>
+        <div><dt>Remote upload limit</dt><dd>{{ settings.remote.max_upload_mb }} MB</dd></div>
+        <div><dt>Remote retention</dt><dd>{% if settings.remote.retention_hours and settings.remote.retention_hours > 0 %}{{ settings.remote.retention_hours }} hour(s){% else %}Delete after processing{% endif %}</dd></div>
+        <div><dt>Request timeout</dt><dd>{{ settings.remote.timeout }} s</dd></div>
+        <div><dt>TLS verification</dt><dd>{{ 'Enabled' if settings.remote_verify_tls else 'Disabled' }}</dd></div>
+      </dl>
+      <button class="btn btn--light" type="button" data-remote-health {% if not settings.remote.configured %}disabled{% endif %}>
+        <svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg>
+        Test connection
+      </button>
+      <p class="remote-health" id="remote-health-result" aria-live="polite"></p>
     </section>
 
     <section class="settings-card settings-card--lilac">

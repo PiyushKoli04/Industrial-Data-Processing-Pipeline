@@ -423,6 +423,16 @@ ol {
   padding-inline: 13px;
 }
 
+.offline-chip--online {
+  background: var(--blue-soft);
+  border-color: transparent;
+}
+
+.offline-pill--online .status-dot {
+  background: var(--blue);
+  box-shadow: 0 0 0 3px rgba(169, 203, 255, 0.2);
+}
+
 .sample-badge {
   background: var(--slate);
 }

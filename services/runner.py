@@ -9,24 +9,20 @@ from typing import Any
 
 from flask import Flask
 
+from adapters import (
+    AdapterError,
+    OfflineAdapter,
+    OfflineProcessingOutcome,
+    RemoteAdapter,
+)
 from db import (
     connect_db,
     get_job_record,
     recover_pending_jobs,
     update_job_record,
 )
-from schemas import DocumentResult, DocumentType, PageResult, Word
-from services.classifier import load_classifier
-from services.classification import CONTENT_DOCUMENT_TYPES, classify_pages
-from services.extraction import extract_page
-from services.ingestion import (
-    IngestionError,
-    iter_document_pages,
-    save_page_png,
-    validate_document_file,
-)
-from services.ocr import OcrError, OcrUnavailableError, get_engine
-from services.profiles import apply_profile
+from schemas import DocumentResult, PageResult
+from services.ocr import get_engine
 from services.schema_suggester import generate_schema_suggestion
 from services.storage import safe_job_dir, safe_join
 from services.suggestion_store import write_suggestion
@@ -34,6 +30,8 @@ from services.suggestion_store import write_suggestion
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docu-sheet-worker")
 _active: set[str] = set()
 _active_lock = threading.Lock()
+
+REMOTE_PAGE_ENGINE = "remote"
 
 
 def enqueue_job(app: Flask, job_id: str) -> None:
@@ -87,38 +85,125 @@ def _write_json(path: Path, payload: Any) -> None:
     temporary.replace(path)
 
 
-def _document_type(app: Flask, pages: list[PageResult]) -> DocumentType:
-    """Use an explicitly configured trained model, then fall back to rules."""
-    model_path = (app.config.get("CLASSIFIER_MODEL_PATH") or "").strip()
-    if model_path:
-        try:
-            bundle = load_classifier(model_path)
-            prediction = bundle.predict(
-                "\n".join(page.text for page in pages),
-                threshold=float(app.config["CLASSIFICATION_CONFIDENCE_THRESHOLD"]),
+def _remote_page_meta(result: DocumentResult) -> list[dict[str, Any]]:
+    """Build UI-only page metadata for a remote result without page images."""
+    pages: list[dict[str, Any]] = []
+    for page in result.pages:
+        confidence = (
+            round(
+                sum(word.confidence for word in page.words) / len(page.words),
+                5,
             )
-            if prediction.label in CONTENT_DOCUMENT_TYPES:
-                return prediction
-        except Exception as exc:  # noqa: BLE001 - optional model must not fail a job
-            app.logger.warning(
-                "The statistical classifier could not be used (%s); "
-                "falling back to the rules baseline.",
-                type(exc).__name__,
-            )
+            if page.words
+            else 0.0
+        )
+        pages.append(
+            {
+                "page": page.page_number,
+                "width": page.width,
+                "height": page.height,
+                "engine": REMOTE_PAGE_ENGINE,
+                "psm": None,
+                "skew_angle": 0.0,
+                "preprocessing": ["online-service"],
+                "word_count": len(page.words),
+                "confidence": confidence,
+                "field_count": len(page.fields),
+                "table_count": len(page.tables),
+            }
+        )
+    return pages
 
-    return classify_pages(
-        pages,
-        confidence_threshold=float(
-            app.config["CLASSIFICATION_CONFIDENCE_THRESHOLD"]
-        ),
+
+def _process_offline(
+    app: Flask,
+    connection: Any,
+    job_id: str,
+    source_path: Path,
+    job: dict[str, Any],
+) -> OfflineProcessingOutcome:
+    adapter = OfflineAdapter(app.config)
+    pages_dir = safe_job_dir(app.config["PATHS"]["pages"], job_id)
+
+    def on_progress(done: int, total: int) -> None:
+        total = max(1, total)
+        update_job_record(
+            connection,
+            job_id,
+            progress=min(88, 10 + int(78 * done / total)),
+            pages=done,
+        )
+
+    try:
+        payload = source_path.read_bytes()
+    except OSError as exc:
+        raise AdapterError("The stored upload could not be read.") from exc
+
+    try:
+        engine = get_engine(app.config)
+    except Exception as exc:  # noqa: BLE001 - surfaced through the adapter path
+        raise AdapterError(
+            f"OCR could not be configured: {exc}"
+        ) from exc
+
+    return adapter.process_document(
+        payload,
+        job["file_name"],
+        job_id=job_id,
+        pages_dir=pages_dir,
+        on_progress=on_progress,
+        engine=engine,
+    )
+
+
+def _process_online(
+    app: Flask,
+    connection: Any,
+    job_id: str,
+    source_path: Path,
+    job: dict[str, Any],
+) -> OfflineProcessingOutcome:
+    adapter = RemoteAdapter(
+        base_url=str(app.config.get("REMOTE_SERVICE_URL") or ""),
+        token=str(app.config.get("REMOTE_SERVICE_TOKEN") or ""),
+        timeout=float(app.config.get("REMOTE_TIMEOUT", 120)),
+        connect_timeout=float(app.config.get("REMOTE_CONNECT_TIMEOUT", 5)),
+        health_timeout=float(app.config.get("REMOTE_HEALTH_TIMEOUT", 5)),
+        max_upload_bytes=int(app.config["REMOTE_MAX_UPLOAD_MB"]) * 1024 * 1024,
+        verify=bool(app.config.get("REMOTE_VERIFY_TLS", True)),
+    )
+    try:
+        payload = source_path.read_bytes()
+    except OSError as exc:
+        raise AdapterError("The stored upload could not be read.") from exc
+
+    update_job_record(connection, job_id, progress=12)
+    result = adapter.process(payload, job["file_name"], job_id=job_id)
+    update_job_record(
+        connection,
+        job_id,
+        progress=88,
+        pages=len(result.pages),
+    )
+    return OfflineProcessingOutcome(
+        result=result,
+        page_meta=_remote_page_meta(result),
+        kind="remote",
+        page_count=len(result.pages),
     )
 
 
 def process_job(app: Flask, job_id: str) -> None:
-    """Process one queued job. Safe to call from a worker thread or a test."""
+    """Process one queued job. Safe to call from a worker thread or a test.
+
+    A remote failure is never retried automatically. The job is marked failed
+    with ``fallback_available`` set, and the user must explicitly ask for the
+    offline fallback through the job page.
+    """
     data_dir = Path(app.config["DATA_DIR"])
     paths = app.config["PATHS"]
     connection = connect_db(data_dir)
+    mode = "offline"
 
     try:
         job = get_job_record(connection, job_id)
@@ -127,6 +212,9 @@ def process_job(app: Flask, job_id: str) -> None:
         if job["status"] not in {"queued", "processing"}:
             return
 
+        mode = str(job.get("processing_mode") or "offline").strip().lower()
+        if mode not in {"offline", "online"}:
+            mode = "offline"
         update_job_record(
             connection,
             job_id,
@@ -134,111 +222,21 @@ def process_job(app: Flask, job_id: str) -> None:
             progress=3,
             result_path=None,
             error=None,
+            processing_mode=mode,
+            fallback_available=0,
         )
 
         upload_dir = safe_job_dir(paths["uploads"], job_id)
         source_path = safe_join(upload_dir, job["file_name"])
         if not source_path.is_file():
-            raise IngestionError("The stored upload is missing. Upload the file again.")
+            raise AdapterError("The stored upload is missing. Upload the file again.")
 
-        max_bytes = int(app.config["MAX_UPLOAD_MB"]) * 1024 * 1024
-        max_pages = int(app.config["MAX_PAGES"])
-        info = validate_document_file(
-            source_path,
-            job["file_ext"],
-            max_bytes=max_bytes,
-            max_pages=max_pages,
-        )
-        update_job_record(
-            connection,
-            job_id,
-            pages=info.page_count,
-            progress=8,
-        )
+        if mode == "online":
+            outcome = _process_online(app, connection, job_id, source_path, job)
+        else:
+            outcome = _process_offline(app, connection, job_id, source_path, job)
 
-        engine = get_engine(app.config)
-        pages_dir = safe_job_dir(paths["pages"], job_id)
-        pages_dir.mkdir(parents=True, exist_ok=True)
-
-        page_results: list[PageResult] = []
-        page_meta: list[dict[str, Any]] = []
-        total_pages = max(1, info.page_count)
-
-        for page in iter_document_pages(
-            source_path,
-            job["file_ext"],
-            engine=engine,
-            dpi=int(app.config["OCR_DPI"]),
-            max_pages=max_pages,
-        ):
-            image_path = safe_join(pages_dir, f"page-{page.page_number:03d}.png")
-            thumb_path = safe_join(
-                pages_dir, f"page-{page.page_number:03d}-thumb.png"
-            )
-            save_page_png(page.image, image_path)
-            save_page_png(page.image, thumb_path, max_width=480)
-
-            words = [Word(**word) for word in page.words]
-            extraction = None
-            try:
-                extraction = extract_page(
-                    page.image,
-                    words,
-                    page.page_number,
-                    low_confidence_threshold=float(
-                        app.config["LOW_CONFIDENCE_THRESHOLD"]
-                    ),
-                )
-            except Exception:  # pragma: no cover - extraction must not lose OCR
-                app.logger.exception(
-                    "Field/table extraction failed for job %s page %s",
-                    job_id,
-                    page.page_number,
-                )
-
-            page_results.append(
-                PageResult(
-                    page_number=page.page_number,
-                    width=page.width,
-                    height=page.height,
-                    text=page.text,
-                    words=words,
-                    fields=extraction.fields if extraction else [],
-                    tables=extraction.tables if extraction else [],
-                )
-            )
-            page_meta.append(
-                {
-                    "page": page.page_number,
-                    "width": page.width,
-                    "height": page.height,
-                    "engine": page.engine,
-                    "psm": page.psm,
-                    "skew_angle": page.skew_angle,
-                    "preprocessing": page.preprocessing,
-                    "word_count": page.word_count,
-                    "confidence": page.confidence,
-                    "field_count": len(extraction.fields) if extraction else 0,
-                    "table_count": len(extraction.tables) if extraction else 0,
-                }
-            )
-
-            progress = 10 + int(78 * page.page_number / total_pages)
-            update_job_record(
-                connection,
-                job_id,
-                progress=min(88, progress),
-                pages=max(info.page_count, page.page_number),
-            )
-
-        result = DocumentResult(
-            job_id=job_id,
-            file_name=job["file_name"],
-            document_type=_document_type(app, page_results),
-            pages=page_results,
-            review_required=True,
-        )
-        apply_profile(result)
+        result = outcome.result
         # A suggestion is not an approval. Keep proposed_schema empty until the
         # user explicitly saves the schema through the review workspace.
         result.proposed_schema = None
@@ -251,7 +249,7 @@ def process_job(app: Flask, job_id: str) -> None:
                 job_id,
                 type(exc).__name__,
             )
-        confidence = _confidence(page_results)
+        confidence = _confidence(result.pages)
 
         update_job_record(connection, job_id, progress=92)
         result_path = f"results/{job_id}.json"
@@ -265,9 +263,12 @@ def process_job(app: Flask, job_id: str) -> None:
             {
                 "job_id": job_id,
                 "file_name": job["file_name"],
-                "kind": info.kind,
-                "dpi": int(app.config["OCR_DPI"]),
-                "pages": page_meta,
+                "kind": outcome.kind,
+                "processing_mode": mode,
+                "dpi": (
+                    int(app.config["OCR_DPI"]) if mode == "offline" else None
+                ),
+                "pages": outcome.page_meta,
                 "processed_at": datetime.now().isoformat(timespec="seconds"),
             },
         )
@@ -277,36 +278,26 @@ def process_job(app: Flask, job_id: str) -> None:
             job_id,
             status="review",
             progress=100,
-            pages=len(page_results),
+            pages=len(result.pages),
             confidence=confidence,
             result_path=result_path,
             error=None,
+            fallback_available=0,
         )
-    except OcrUnavailableError as exc:
+    except AdapterError as exc:
+        fallback = mode == "online" and exc.fallback_allowed
+        app.logger.warning(
+            "Job %s failed with %s.", job_id, type(exc).__name__
+        )
         update_job_record(
             connection,
             job_id,
             status="failed",
             progress=0,
             error=str(exc),
+            fallback_available=1 if fallback else 0,
         )
-    except OcrError as exc:
-        update_job_record(
-            connection,
-            job_id,
-            status="failed",
-            progress=0,
-            error=f"OCR failed: {exc}",
-        )
-    except IngestionError as exc:
-        update_job_record(
-            connection,
-            job_id,
-            status="failed",
-            progress=0,
-            error=str(exc),
-        )
-    except Exception as exc:  # pragma: no cover - defensive
+    except Exception as exc:  # noqa: BLE001 - defensive
         app.logger.error(
             "Job %s failed with %s", job_id, type(exc).__name__
         )
@@ -316,6 +307,7 @@ def process_job(app: Flask, job_id: str) -> None:
             status="failed",
             progress=0,
             error="Processing failed unexpectedly. Try uploading the file again.",
+            fallback_available=0,
         )
     finally:
         connection.close()

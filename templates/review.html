@@ -53,49 +53,63 @@
         <span class="section-meta">{{ pages|length }} page{% if pages|length != 1 %}s{% endif %}</span>
       </div>
 
-      {% if pages %}
+      {% if pages and images_available %}
         <div class="review-stage">
           {% for page in pages %}
-            <figure
-              class="review-page-panel{% if loop.first %} is-active{% endif %}"
-              data-review-page-panel="{{ page.number }}"
-            >
-              <div
-                class="review-canvas"
-                data-review-canvas
-                data-page-number="{{ page.number }}"
-                data-page-width="{{ page.width }}"
-                data-page-height="{{ page.height }}"
+            {% if page.image_available %}
+              <figure
+                class="review-page-panel{% if loop.first %} is-active{% endif %}"
+                data-review-page-panel="{{ page.number }}"
               >
-                <img
-                  src="{{ page.image_url }}"
-                  alt="Rendered page {{ page.number }} of {{ job.file_name }}"
-                  data-review-page-image
-                  loading="{% if loop.first %}eager{% else %}lazy{% endif %}"
-                  decoding="async"
+                <div
+                  class="review-canvas"
+                  data-review-canvas
+                  data-page-number="{{ page.number }}"
+                  data-page-width="{{ page.width }}"
+                  data-page-height="{{ page.height }}"
                 >
-                <span class="review-highlight" data-review-highlight hidden></span>
-              </div>
-            </figure>
+                  <img
+                    src="{{ page.image_url }}"
+                    alt="Rendered page {{ page.number }} of {{ job.file_name }}"
+                    data-review-page-image
+                    loading="{% if loop.first %}eager{% else %}lazy{% endif %}"
+                    decoding="async"
+                  >
+                  <span class="review-highlight" data-review-highlight hidden></span>
+                </div>
+              </figure>
+            {% endif %}
           {% endfor %}
         </div>
 
         {% if pages|length > 1 %}
           <div class="page-strip" role="group" aria-label="Choose a review page">
             {% for page in pages %}
-              <button
-                class="page-thumb{% if loop.first %} is-active{% endif %}"
-                type="button"
-                data-review-page-select="{{ page.number }}"
-                aria-pressed="{% if loop.first %}true{% else %}false{% endif %}"
-                aria-label="Show page {{ page.number }}"
-              >
-                <img src="{{ page.thumb_url }}" alt="" loading="lazy" decoding="async">
-                <span>Page {{ page.number }}</span>
-              </button>
+              {% if page.image_available %}
+                <button
+                  class="page-thumb{% if loop.first %} is-active{% endif %}"
+                  type="button"
+                  data-review-page-select="{{ page.number }}"
+                  aria-pressed="{% if loop.first %}true{% else %}false{% endif %}"
+                  aria-label="Show page {{ page.number }}"
+                >
+                  <img src="{{ page.thumb_url or page.image_url }}" alt="" loading="lazy" decoding="async">
+                  <span>Page {{ page.number }}</span>
+                </button>
+              {% endif %}
             {% endfor %}
           </div>
         {% endif %}
+      {% elif pages %}
+        <div class="empty-panel empty-panel--flush">
+          <span class="empty-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
+          <h3>No locally stored page images</h3>
+          {% if processing_mode == 'online' %}
+            <p>This result came from the online service. Only the contract result is stored here, so source page previews are unavailable. Field corrections and export still work normally.</p>
+          {% else %}
+            <p>The source page images are no longer available, for example after the local retention period. Field corrections and export still work normally.</p>
+          {% endif %}
+        </div>
       {% else %}
         <div class="empty-panel empty-panel--flush">
           <span class="empty-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>

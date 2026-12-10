@@ -47,8 +47,8 @@
           <svg class="icon icon--spin"><use href="#i-loader"></use></svg>
         </span>
         <div class="processing-copy">
-          <p class="eyebrow">Local pipeline</p>
-          <h2 id="job-progress-title">{% if job.status == 'queued' %}Waiting for the worker{% else %}Reading your document{% endif %}</h2>
+          <p class="eyebrow">{{ 'Online pipeline' if processing_mode == 'online' else 'Local pipeline' }}</p>
+          <h2 id="job-progress-title">{% if job.status == 'queued' %}Waiting for the worker{% else %}{{ 'Waiting for the online service' if processing_mode == 'online' else 'Reading your document' }}{% endif %}</h2>
           <p id="job-progress-copy">{{ message }}</p>
         </div>
         <div class="processing-percent" aria-hidden="true">
@@ -57,12 +57,12 @@
       </div>
       <progress class="progress progress--large" id="job-progress" value="{{ job.progress }}" max="100">{{ job.progress }}%</progress>
       <div class="processing-meta">
-        <span id="job-stage">{% if job.status == 'queued' %}Queued{% else %}Validating the document{% endif %}</span>
+        <span id="job-stage">{% if job.status == 'queued' %}Queued{% else %}{{ 'Uploading the consented copy' if processing_mode == 'online' else 'Validating the document' }}{% endif %}</span>
         <span id="job-pages">{% if job.pages %}{{ job.pages }} page{% if job.pages != 1 %}s{% endif %}{% else %}Preparing pages{% endif %}</span>
       </div>
       <ol class="pipeline-steps" aria-label="Processing stages">
         <li class="is-done"><span>1</span> Upload received</li>
-        <li class="is-active"><span>2</span> Pages &amp; OCR</li>
+        <li class="is-active"><span>2</span> {{ 'Online service' if processing_mode == 'online' else 'Pages & OCR' }}</li>
         <li><span>3</span> Text result</li>
       </ol>
     </section>
@@ -70,10 +70,20 @@
     <div class="error-panel" role="alert">
       <span class="error-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-alert"></use></svg></span>
       <div>
-        <h3>Processing stopped</h3>
+        <h3>{{ 'Offline fallback available' if fallback_available else 'Processing stopped' }}</h3>
         <p>{{ job.error or message }}</p>
+        {% if fallback_available %}
+          <p>Your original upload is still stored on this computer. Nothing has been processed offline yet. Choose the fallback below if you want this app to read the file locally.</p>
+        {% endif %}
       </div>
-      <a class="btn btn--light" href="{{ url_for('pages.home') }}">Try another file</a>
+      {% if fallback_available %}
+        <button class="btn btn--dark" type="button" data-fallback-job="{{ job.id }}">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+          Process offline instead
+        </button>
+      {% else %}
+        <a class="btn btn--light" href="{{ url_for('pages.home') }}">Try another file</a>
+      {% endif %}
     </div>
   {% endif %}
 
@@ -83,40 +93,56 @@
         <div class="section-head">
           <div>
             <p class="eyebrow">Source pages</p>
-            <h2 id="preview-title">Page preview</h2>
+            <h2 id="preview-title">{{ 'Page preview' if images_available else 'Page preview unavailable' }}</h2>
           </div>
           <span class="section-meta">{{ pages|length }} page{% if pages|length != 1 %}s{% endif %}</span>
         </div>
 
-        <div class="page-stage" id="page-stage">
-          {% for page in pages %}
-            <figure class="page-frame{% if loop.first %} is-active{% endif %}" data-page-panel="{{ page.number }}">
-              <img
-                src="{{ page.image_url }}"
-                alt="Rendered page {{ page.number }} of {{ job.file_name }}"
-                width="{{ page.width }}"
-                height="{{ page.height }}"
-                loading="{% if loop.first %}eager{% else %}lazy{% endif %}"
-                decoding="async"
-              >
-            </figure>
-          {% endfor %}
-        </div>
-
-        {% if pages|length > 1 %}
-          <div class="page-strip" role="group" aria-label="Choose a page preview">
+        {% if images_available %}
+          <div class="page-stage" id="page-stage">
             {% for page in pages %}
-              <button
-                class="page-thumb{% if loop.first %} is-active{% endif %}"
-                type="button"
-                data-page-select="{{ page.number }}"
-                aria-pressed="{% if loop.first %}true{% else %}false{% endif %}"
-                aria-label="Show page {{ page.number }}"
-              >
-                <img src="{{ page.thumb_url }}" alt="" loading="lazy" decoding="async">
-                <span>Page {{ page.number }}</span>
-              </button>
+              {% if page.image_available %}
+                <figure class="page-frame{% if loop.first %} is-active{% endif %}" data-page-panel="{{ page.number }}">
+                  <img
+                    src="{{ page.image_url }}"
+                    alt="Rendered page {{ page.number }} of {{ job.file_name }}"
+                    width="{{ page.width }}"
+                    height="{{ page.height }}"
+                    loading="{% if loop.first %}eager{% else %}lazy{% endif %}"
+                    decoding="async"
+                  >
+                </figure>
+              {% endif %}
             {% endfor %}
+          </div>
+
+          {% if pages|length > 1 %}
+            <div class="page-strip" role="group" aria-label="Choose a page preview">
+              {% for page in pages %}
+                {% if page.image_available %}
+                  <button
+                    class="page-thumb{% if loop.first %} is-active{% endif %}"
+                    type="button"
+                    data-page-select="{{ page.number }}"
+                    aria-pressed="{% if loop.first %}true{% else %}false{% endif %}"
+                    aria-label="Show page {{ page.number }}"
+                  >
+                    <img src="{{ page.thumb_url or page.image_url }}" alt="" loading="lazy" decoding="async">
+                    <span>Page {{ page.number }}</span>
+                  </button>
+                {% endif %}
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% else %}
+          <div class="empty-panel empty-panel--flush">
+            <span class="empty-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
+            <h3>No locally stored page images</h3>
+            {% if processing_mode == 'online' %}
+              <p>This result came from the online service. Only the DocumentResult contract is stored on this computer; source page images are not kept for online jobs. The extracted text is still available below.</p>
+            {% else %}
+              <p>The source page images are no longer available, for example after the local retention period. The extracted text is still available below.</p>
+            {% endif %}
           </div>
         {% endif %}
       </section>
@@ -132,12 +158,12 @@
           <dl class="info-list info-list--summary">
             <div><dt>Words found</dt><dd>{{ pages|map(attribute='word_count')|sum }}</dd></div>
             <div><dt>Overall score</dt><dd>{{ confidence_label }}</dd></div>
-            <div><dt>Text sources</dt><dd>{{ pages|selectattr('engine', 'equalto', 'embedded')|list|length }} embedded · {{ pages|rejectattr('engine', 'equalto', 'embedded')|list|length }} OCR</dd></div>
+            <div><dt>Text sources</dt><dd>{% if processing_mode == 'online' %}Online service{% else %}{{ pages|selectattr('engine', 'equalto', 'embedded')|list|length }} embedded · {{ pages|rejectattr('engine', 'equalto', 'embedded')|list|length }} OCR{% endif %}</dd></div>
             <div><dt>Status</dt><dd>{{ meta.label }}</dd></div>
           </dl>
           <div class="phase-note phase-note--lilac">
             <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg></span>
-            <p>Fields and tables are extracted locally. Open the review workspace to correct values, map columns and export the workbook.</p>
+            <p>{% if processing_mode == 'online' %}Fields and tables were extracted by the online service after your explicit consent. Open the review workspace to correct values, map columns and export the workbook.{% else %}Fields and tables are extracted locally. Open the review workspace to correct values, map columns and export the workbook.{% endif %}</p>
           </div>
           {% if result and job.status in ('review', 'exported') %}
             <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
@@ -161,7 +187,11 @@
           <dl class="info-list">
             <div><dt>File type</dt><dd>{{ job.file_ext|upper }}</dd></div>
             <div><dt>Uploaded</dt><dd>{{ created_label }}</dd></div>
-            <div><dt>Pipeline</dt><dd>Local · offline</dd></div>
+            <div><dt>Pipeline</dt><dd>{{ 'Online service' if processing_mode == 'online' else 'Local · offline' }}</dd></div>
+            {% if processing_mode == 'online' %}
+              <div><dt>Consent</dt><dd>{{ job.consent_at|datetime_display if job.consent_at else 'Recorded at upload' }}</dd></div>
+              <div><dt>Remote host</dt><dd class="info-list__path">{{ remote_host or 'Not configured' }}</dd></div>
+            {% endif %}
             <div><dt>Result contract</dt><dd>DocumentResult v{{ result.contract_version if result else '1.0' }}</dd></div>
           </dl>
         </section>

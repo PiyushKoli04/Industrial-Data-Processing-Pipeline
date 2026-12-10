@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import pytest
 
+from adapters.offline_adapter import OfflineAdapter
 from schemas import DocumentType, PageResult
+from services.classification import DOCUMENT_TYPES
 from services.classifier import (
     ClassifierBundle,
     ClassifierError,
@@ -12,9 +14,12 @@ from services.classifier import (
     save_classifier,
     train_classifier,
 )
-from services.classification import DOCUMENT_TYPES
 from services.labels import DocumentLabel
-from services.runner import _document_type
+
+
+def _document_type(app, pages):
+    """Expose the adapter's classifier helper to these legacy tests."""
+    return OfflineAdapter(app.config)._document_type(pages)
 
 
 class FakePipeline:
@@ -163,7 +168,7 @@ def test_runner_uses_the_configured_model_when_it_returns_a_supported_type(app, 
     app.config["CLASSIFIER_MODEL_PATH"] = "fake.joblib"
     app.config["CLASSIFICATION_CONFIDENCE_THRESHOLD"] = 0.55
     monkeypatch.setattr(
-        "services.runner.load_classifier",
+        "adapters.offline_adapter.load_classifier",
         lambda path: FakeBundle("receipt"),
     )
 
@@ -176,7 +181,7 @@ def test_runner_falls_back_to_rules_when_the_model_returns_unknown(app, monkeypa
     app.config["CLASSIFIER_MODEL_PATH"] = "fake.joblib"
     app.config["CLASSIFICATION_CONFIDENCE_THRESHOLD"] = 0.55
     monkeypatch.setattr(
-        "services.runner.load_classifier",
+        "adapters.offline_adapter.load_classifier",
         lambda path: FakeBundle("unknown"),
     )
 
@@ -192,7 +197,7 @@ def test_runner_falls_back_to_rules_when_the_model_cannot_load(app, monkeypatch)
     def fail(path: str):
         raise ClassifierError("missing")
 
-    monkeypatch.setattr("services.runner.load_classifier", fail)
+    monkeypatch.setattr("adapters.offline_adapter.load_classifier", fail)
 
     prediction = _document_type(app, [_embedded_invoice_page()])
 

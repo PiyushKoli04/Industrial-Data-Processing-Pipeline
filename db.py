@@ -23,7 +23,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     updated_at TEXT NOT NULL,
     result_path TEXT,
     error TEXT,
-    is_sample INTEGER NOT NULL DEFAULT 0
+    is_sample INTEGER NOT NULL DEFAULT 0,
+    processing_mode TEXT NOT NULL DEFAULT 'offline',
+    fallback_available INTEGER NOT NULL DEFAULT 0,
+    consent_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs (created_at DESC);
@@ -34,6 +37,11 @@ CREATE TABLE IF NOT EXISTS templates (
     name TEXT NOT NULL,
     schema_json TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 """
 
@@ -59,7 +67,26 @@ def init_db() -> None:
     db = get_db()
     db.execute("PRAGMA journal_mode = WAL")
     db.executescript(SCHEMA)
+    _migrate_jobs(db)
     db.commit()
+
+
+_JOB_COLUMN_MIGRATIONS = {
+    "processing_mode": "TEXT NOT NULL DEFAULT 'offline'",
+    "fallback_available": "INTEGER NOT NULL DEFAULT 0",
+    "consent_at": "TEXT",
+}
+
+
+def _migrate_jobs(db: sqlite3.Connection) -> None:
+    """Add Phase 5 columns to databases created by earlier phases."""
+    columns = {
+        row["name"]
+        for row in db.execute("PRAGMA table_info(jobs)").fetchall()
+    }
+    for name, definition in _JOB_COLUMN_MIGRATIONS.items():
+        if name not in columns:
+            db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
 
 
 def connect_db(data_dir: str | Path) -> sqlite3.Connection:
@@ -77,17 +104,24 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-def create_job(job_id: str, file_name: str, file_ext: str) -> dict[str, Any]:
+def create_job(
+    job_id: str,
+    file_name: str,
+    file_ext: str,
+    *,
+    processing_mode: str = "offline",
+    consent_at: str | None = None,
+) -> dict[str, Any]:
     now = _now()
     db = get_db()
     db.execute(
         """
         INSERT INTO jobs (
             id, file_name, file_ext, status, progress, pages,
-            created_at, updated_at, is_sample
-        ) VALUES (?, ?, ?, 'queued', 0, 0, ?, ?, 0)
+            created_at, updated_at, is_sample, processing_mode, consent_at
+        ) VALUES (?, ?, ?, 'queued', 0, 0, ?, ?, 0, ?, ?)
         """,
-        (job_id, file_name, file_ext, now, now),
+        (job_id, file_name, file_ext, now, now, processing_mode, consent_at),
     )
     db.commit()
     job = get_job(job_id)
@@ -104,6 +138,9 @@ _UPDATE_FIELDS = {
     "updated_at",
     "result_path",
     "error",
+    "processing_mode",
+    "fallback_available",
+    "consent_at",
 }
 
 
@@ -280,3 +317,29 @@ def delete_template(template_id: str) -> bool:
     cursor = get_db().execute("DELETE FROM templates WHERE id = ?", (template_id,))
     get_db().commit()
     return cursor.rowcount > 0
+
+
+def get_setting(
+    connection: sqlite3.Connection,
+    key: str,
+    default: str | None = None,
+) -> str | None:
+    """Read one persisted application setting through any connection."""
+    row = connection.execute(
+        "SELECT value FROM app_settings WHERE key = ?", (key,)
+    ).fetchone()
+    if row is None:
+        return default
+    return str(row["value"])
+
+
+def set_setting(connection: sqlite3.Connection, key: str, value: str) -> None:
+    """Persist one application setting through any connection."""
+    connection.execute(
+        """
+        INSERT INTO app_settings (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """,
+        (key, str(value)),
+    )
+    connection.commit()

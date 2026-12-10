@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     display_name: str = "Navin"
     secret_key: str = "docu-sheet-local-dev-change-me"
     data_dir: Path = BASE_DIR / "data"
+    app_mode: str = "offline"
     max_upload_mb: int = 50
     retention_hours: int = 24
     ocr_backend: str = "auto"
@@ -44,6 +45,17 @@ class Settings(BaseSettings):
     hosted_llm_model: str = ""
     hosted_llm_api_key: str = ""
     hosted_llm_timeout: int = 45
+
+    # Phase 5 online mode. The remote adapter is used only when the persisted
+    # processing mode is online and the user has consented to this upload.
+    remote_service_url: str = ""
+    remote_service_token: str = ""
+    remote_timeout: int = 120
+    remote_connect_timeout: int = 5
+    remote_health_timeout: int = 5
+    remote_max_upload_mb: int = 50
+    remote_retention_hours: float = 0.0
+    remote_verify_tls: bool = True
 
 
 def load_settings() -> Settings:
