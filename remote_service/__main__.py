@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import uvicorn
 
 from remote_service.settings import RemoteSettings
@@ -9,12 +11,14 @@ from remote_service.settings import RemoteSettings
 
 def main() -> None:
     settings = RemoteSettings()
-    # The service binds to loopback by default. A reverse proxy terminates TLS
-    # and is the only public listener; see docs/online_mode.md.
+    # Locally the service binds to loopback and a reverse proxy terminates TLS.
+    # On Render it must bind 0.0.0.0 and use Render's assigned PORT.
+    host = "0.0.0.0" if os.environ.get("RENDER") else settings.host
+    port = int(os.environ.get("PORT") or settings.port)
     uvicorn.run(
         "remote_service.main:app",
-        host=settings.host,
-        port=settings.port,
+        host=host,
+        port=port,
         proxy_headers=True,
         access_log=False,
         log_level="warning",

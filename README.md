@@ -125,6 +125,14 @@ included. See [docs/online_mode.md](docs/online_mode.md).
 - The remote service does not queue or persist results; the local app remains the system of record.
 - TLS and certificate management are the operator's responsibility at the deployment target.
 
+## Deploy on Render
+
+A Docker-based Render Blueprint is included (`Dockerfile`, `serve.py`,
+`render.yaml`). It runs the app with Waitress behind Render's HTTPS, installs
+Tesseract, and adds optional HTTP Basic auth via `SITE_PASSWORD`. See
+[docs/deploy_render.md](docs/deploy_render.md) for the step-by-step guide,
+persistent-disk setup and free-plan limits.
+
 ## Run
 
 ```bash

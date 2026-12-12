@@ -22,6 +22,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_mapping(
         SECRET_KEY=settings.secret_key,
+        SITE_PASSWORD=settings.site_password,
         APP_NAME=settings.app_name,
         DISPLAY_NAME=settings.display_name,
         APP_VERSION=APP_VERSION,
@@ -67,12 +68,45 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.config["DATA_DIR"] = str(Path(app.config["DATA_DIR"]).resolve())
     app.config["PATHS"] = ensure_data_dirs(Path(app.config["DATA_DIR"]))
 
+    # Render terminates TLS at its proxy, so mark the session cookie Secure
+    # there. Local HTTP runs (and tests) keep the default.
+    if os.environ.get("RENDER"):
+        app.config["SESSION_COOKIE_SECURE"] = True
+
     app.teardown_appcontext(close_db)
     with app.app_context():
         init_db()
 
     app.register_blueprint(pages_bp)
     app.register_blueprint(api_bp)
+
+    site_password = str(app.config.get("SITE_PASSWORD") or "").strip()
+
+    if site_password:
+
+        @app.before_request
+        def require_site_password():
+            # Render's health check must answer without credentials.
+            if request.path == "/healthz":
+                return None
+            auth = request.authorization
+            if (
+                auth is not None
+                and auth.type == "basic"
+                and secrets.compare_digest(auth.username or "", "docu")
+                and secrets.compare_digest(auth.password or "", site_password)
+            ):
+                return None
+            return (
+                "Authentication required.",
+                401,
+                {"WWW-Authenticate": 'Basic realm="DocuSheet", charset="UTF-8"'},
+            )
+
+    elif os.environ.get("RENDER"):
+        app.logger.warning(
+            "SITE_PASSWORD is not set. This deployment is publicly accessible."
+        )
 
     @app.before_request
     def csrf_protect():
@@ -139,6 +173,10 @@ def create_app(test_config: dict | None = None) -> Flask:
             "remote_retention_hours": remote["retention_hours"],
             "remote_max_upload_mb": remote["max_upload_mb"],
         }
+
+    @app.get("/healthz")
+    def healthz():
+        return jsonify({"status": "ok"})
 
     @app.errorhandler(403)
     def forbidden(error):

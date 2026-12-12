@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: docusheet
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      # The Render server processes documents itself. Phase 5 remote mode is
+      # optional and requires a second service (see docs/deploy_render.md).
+      - key: APP_MODE
+        value: offline
+      - key: SECRET_KEY
+        generateValue: true
+      # You choose this when creating the Blueprint. Username is "docu".
+      # Leave it blank and the site is public with no login.
+      - key: SITE_PASSWORD
+        sync: false
+      - key: DATA_DIR
+        value: /var/data
+      # Free instances have 512 MB RAM; keep OCR work modest.
+      - key: MAX_UPLOAD_MB
+        value: "25"
+      - key: MAX_PAGES
+        value: "25"
+      - key: OCR_BACKEND
+        value: tesseract
+      - key: OCR_DPI
+        value: "200"
+      - key: RETENTION_HOURS
+        value: "24"
+      - key: WEB_THREADS
+        value: "4"
+    # Persistent disk: requires a paid instance type. Uncomment the disk below
+    # and redeploy to keep jobs across restarts; DATA_DIR already points at it.
+    # disk:
+    #   name: docusheet-data
+    #   mountPath: /var/data
+    #   sizeGB: 1

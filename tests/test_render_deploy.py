@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import base64
+
+from app import create_app
+
+
+def _auth_app(tmp_path, password: str = "secret-pass"):
+    return create_app(
+        {
+            "TESTING": True,
+            "SECRET_KEY": "test-secret-key",
+            "SITE_PASSWORD": password,
+            "DATA_DIR": str(tmp_path / "data"),
+            "RUN_JOBS_SYNC": True,
+            "OCR_BACKEND": "tesseract",
+        }
+    )
+
+
+def _basic(username: str, password: str) -> str:
+    token = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
+    return f"Basic {token}"
+
+
+def test_healthz_is_public_when_a_password_is_set(tmp_path):
+    client = _auth_app(tmp_path).test_client()
+
+    response = client.get("/healthz")
+
+    assert response.status_code == 200
+    assert response.get_json() == {"status": "ok"}
+
+
+def test_site_password_gates_everything_else(tmp_path):
+    client = _auth_app(tmp_path).test_client()
+
+    anonymous = client.get("/")
+    assert anonymous.status_code == 401
+    assert anonymous.headers["WWW-Authenticate"].startswith("Basic")
+
+    wrong = client.get("/", headers={"Authorization": _basic("docu", "wrong")})
+    assert wrong.status_code == 401
+
+    allowed = client.get("/", headers={"Authorization": _basic("docu", "secret-pass")})
+    assert allowed.status_code == 200
+
+
+def test_no_password_keeps_local_behaviour(tmp_path):
+    app = _auth_app(tmp_path, password="")
+    response = app.test_client().get("/")
+
+    assert response.status_code == 200

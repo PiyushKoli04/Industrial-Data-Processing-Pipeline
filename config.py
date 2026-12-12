@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     app_name: str = "DocuSheet"
     display_name: str = "Navin"
     secret_key: str = "docu-sheet-local-dev-change-me"
+    site_password: str = ""
     data_dir: Path = BASE_DIR / "data"
     app_mode: str = "offline"
     max_upload_mb: int = 50

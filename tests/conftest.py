@@ -18,6 +18,10 @@ def app(tmp_path):
         {
             "TESTING": True,
             "SECRET_KEY": "test-secret-key",
+            "SITE_PASSWORD": "",
+            "APP_MODE": "offline",
+            "REMOTE_SERVICE_URL": "",
+            "REMOTE_SERVICE_TOKEN": "",
             "DATA_DIR": str(tmp_path / "data"),
             "MAX_UPLOAD_MB": 2,
             "RUN_JOBS_SYNC": True,
