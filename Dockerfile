@@ -5,7 +5,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     DATA_DIR=/var/data \
-    OCR_BACKEND=tesseract
+    LITEPARSE_MODEL_DIR=/opt/liteparse-models \
+    ORT_INTRA_OP_NUM_THREADS=1 \
+    OCR_BACKEND=auto
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -19,6 +21,13 @@ WORKDIR /app
 
 COPY requirements.txt ./
 RUN pip install --upgrade pip && pip install -r requirements.txt
+
+# Bake in OCRia-nano, the Hugging Face handwriting/table OCR model, so it works
+# on Render. Weights are pinned and SHA-256 verified by liteparse. The model is
+# installed read-only outside the app and shared by the non-root runtime user.
+RUN python -c "from liteparse import models; models.pull('ocria-nano')" \
+    && python -c "from liteparse import models; assert any(m.name == 'ocria-nano' and m.complete for m in models.list()), 'ocria-nano install failed'" \
+    && chmod -R a+rX /opt/liteparse-models
 
 COPY . .
 

@@ -26,8 +26,16 @@ services:
         value: "25"
       - key: MAX_PAGES
         value: "25"
+      # The Docker image includes the OCRia-nano handwriting model; auto uses it
+      # when available and falls back to Tesseract per page.
       - key: OCR_BACKEND
-        value: tesseract
+        value: auto
+      - key: LITEPARSE_MODEL_DIR
+        value: /opt/liteparse-models
+      # One ONNX thread is enough for Render's 0.1 CPU and avoids thread
+      # oversubscription against the 512 MB memory limit.
+      - key: ORT_INTRA_OP_NUM_THREADS
+        value: "1"
       - key: OCR_DPI
         value: "200"
       - key: RETENTION_HOURS

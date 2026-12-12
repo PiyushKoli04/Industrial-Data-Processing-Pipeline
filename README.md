@@ -128,8 +128,9 @@ included. See [docs/online_mode.md](docs/online_mode.md).
 ## Deploy on Render
 
 A Docker-based Render Blueprint is included (`Dockerfile`, `serve.py`,
-`render.yaml`). It runs the app with Waitress behind Render's HTTPS, installs
-Tesseract, and adds optional HTTP Basic auth via `SITE_PASSWORD`. See
+`render.yaml`). It runs the app with Waitress behind Render's HTTPS, bakes in
+the OCRia-nano handwriting model plus Tesseract, and adds optional HTTP Basic
+auth via `SITE_PASSWORD`. See
 [docs/deploy_render.md](docs/deploy_render.md) for the step-by-step guide,
 persistent-disk setup and free-plan limits.
 
