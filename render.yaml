@@ -26,15 +26,25 @@ services:
         value: "25"
       - key: MAX_PAGES
         value: "25"
-      # The Docker image includes the OCRia-nano handwriting model; auto uses it
-      # when available and falls back to Tesseract per page.
+      # The Docker image includes the OCRia-nano handwriting model. Auto uses
+      # fast Tesseract for confident printed text and OCRia for handwriting.
       - key: OCR_BACKEND
         value: auto
+      - key: OCR_FAST_CONFIDENCE
+        value: "0.93"
       - key: LITEPARSE_MODEL_DIR
         value: /opt/liteparse-models
       # One ONNX thread is enough for Render's 0.1 CPU and avoids thread
       # oversubscription against the 512 MB memory limit.
       - key: ORT_INTRA_OP_NUM_THREADS
+        value: "1"
+      # Tesseract and NumPy must also stay single-threaded on 0.1 CPU. Without
+      # this, OpenMP oversubscription made OCR roughly 4x slower.
+      - key: OMP_THREAD_LIMIT
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
         value: "1"
       - key: OCR_DPI
         value: "200"

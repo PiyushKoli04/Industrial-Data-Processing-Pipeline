@@ -315,6 +315,13 @@ class LiteParseEngine:
         self._checked = False
         self._version = ""
         self._lock = threading.Lock()
+        # LiteParse loads the OCRia table/layout model by default. The app only
+        # consumes OCR text and word boxes (its own table detector runs later),
+        # so skip LayoutNet by pointing it at a missing weights file. LiteParse
+        # treats unloadable weights as unavailable; this roughly halves OCR time.
+        self._table_model = str(
+            Path(tempfile.gettempdir()) / "docu-liteparse-no-table-model.onnx"
+        )
 
     def _ensure_ready(self) -> None:
         if self._checked:
@@ -347,6 +354,7 @@ class LiteParseEngine:
                     max_pages=1,
                     num_workers=1,
                     continue_on_page_error=True,
+                    table_model=self._table_model,
                     quiet=True,
                 )
             except Exception as exc:
@@ -466,28 +474,87 @@ class LiteParseEngine:
         )
 
 
-OcrEngine = TesseractEngine | LiteParseEngine
+class HybridEngine:
+    """Tesseract first for confident printed text, OCRia for the rest.
 
-_ENGINE_CACHE: dict[tuple[str, str, str], LiteParseEngine] = {}
+    OCRia is accurate but CPU-heavy on small instances. Tesseract reads clean
+    printed pages in a fraction of the time, so ``auto`` uses it first and only
+    invokes OCRia when Tesseract fails or reports low confidence (typically
+    handwriting or a poor scan).
+    """
+
+    def __init__(
+        self,
+        fast: TesseractEngine,
+        accurate: LiteParseEngine,
+        *,
+        confidence_threshold: float = 0.93,
+        min_words: int = 3,
+    ) -> None:
+        self.fast = fast
+        self.accurate = accurate
+        self.confidence_threshold = max(0.0, min(1.0, confidence_threshold))
+        self.min_words = max(1, min_words)
+
+    def _is_confident(self, result: PageOcr) -> bool:
+        return (
+            result.word_count >= self.min_words
+            and result.confidence >= self.confidence_threshold
+            and len(result.text.strip()) >= 12
+        )
+
+    def extract_page(
+        self,
+        image: np.ndarray,
+        display_image: np.ndarray | None = None,
+    ) -> PageOcr:
+        fast_result: PageOcr | None = None
+        try:
+            fast_result = self.fast.extract_page(image, display_image)
+        except OcrError:
+            fast_result = None
+
+        if fast_result is not None and self._is_confident(fast_result):
+            return fast_result
+
+        try:
+            accurate_result = self.accurate.extract_page(image, display_image)
+        except OcrError:
+            if fast_result is not None:
+                return fast_result
+            raise
+
+        if accurate_result.text.strip() or accurate_result.words:
+            return accurate_result
+        if fast_result is not None:
+            return fast_result
+        return accurate_result
+
+
+OcrEngine = TesseractEngine | LiteParseEngine | HybridEngine
+
+_ENGINE_CACHE: dict[tuple[str, str, str, str], OcrEngine] = {}
 _ENGINE_LOCK = threading.Lock()
 
 
 def get_engine(config: dict[str, Any] | None = None) -> OcrEngine:
     """Select OCRia-nano when available, otherwise fall back to Tesseract.
 
-    ``OCR_BACKEND=auto`` (default) uses OCRia only when both LiteParse and its
-    model package are installed, and keeps Tesseract as a per-page fallback.
-    ``OCR_BACKEND=ocria-nano`` requires OCRia. ``OCR_BACKEND=tesseract`` keeps
-    the previous printed-text-only behaviour.
+    ``OCR_BACKEND=auto`` (default) uses Tesseract first for confident printed
+    text, then OCRia-nano for handwriting or uncertain pages. It keeps
+    Tesseract as a per-page fallback. ``OCR_BACKEND=ocria-nano`` requires OCRia
+    for every page. ``OCR_BACKEND=tesseract`` keeps the previous
+    printed-text-only behaviour.
     """
     config = config or {}
     raw_backend = str(config.get("OCR_BACKEND") or "auto").strip().lower()
     backend = raw_backend.replace("_", "-")
     language = str(config.get("OCR_LANGUAGE", "eng"))
+    timeout = int(config.get("OCR_TIMEOUT", 120))
     tesseract = TesseractEngine(
         binary=find_tesseract(config.get("TESSERACT_CMD") or ""),
         language=language,
-        timeout=int(config.get("OCR_TIMEOUT", 120)),
+        timeout=timeout,
     )
 
     if backend in {"tesseract", ""}:
@@ -507,16 +574,28 @@ def get_engine(config: dict[str, Any] | None = None) -> OcrEngine:
             f"{detail} Set OCR_BACKEND=tesseract to use Tesseract instead."
         )
 
-    mode = "auto" if backend == "auto" else "explicit"
-    key = (LITEPARSE_MODEL, language, mode)
+    if backend == "auto":
+        threshold = float(config.get("OCR_FAST_CONFIDENCE", 0.93))
+        key = (LITEPARSE_MODEL, language, "auto", f"{threshold:.3f}")
+    else:
+        threshold = 0.0
+        key = (LITEPARSE_MODEL, language, "explicit", "0")
+
     with _ENGINE_LOCK:
         engine = _ENGINE_CACHE.get(key)
         if engine is None:
-            engine = LiteParseEngine(
+            accurate = LiteParseEngine(
                 backend=LITEPARSE_MODEL,
                 language=language,
-                timeout=int(config.get("OCR_TIMEOUT", 120)),
-                fallback=tesseract if mode == "auto" else None,
+                timeout=timeout,
             )
+            if backend == "auto":
+                engine = HybridEngine(
+                    tesseract,
+                    accurate,
+                    confidence_threshold=threshold,
+                )
+            else:
+                engine = accurate
             _ENGINE_CACHE[key] = engine
         return engine

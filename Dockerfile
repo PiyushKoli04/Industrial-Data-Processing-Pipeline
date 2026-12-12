@@ -29,6 +29,12 @@ RUN python -c "from liteparse import models; models.pull('ocria-nano')" \
     && python -c "from liteparse import models; assert any(m.name == 'ocria-nano' and m.complete for m in models.list()), 'ocria-nano install failed'" \
     && chmod -R a+rX /opt/liteparse-models
 
+# Runtime threading limits for Render's 0.1 CPU. Keep these after the model
+# download so changing them does not invalidate the expensive cached layers.
+ENV OMP_THREAD_LIMIT=1 \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1
+
 COPY . .
 
 RUN useradd --create-home --uid 10001 appuser \

@@ -345,15 +345,23 @@ def settings():
     backend = str(current_app.config.get("OCR_BACKEND") or "auto").strip().lower()
     backend = backend.replace("_", "-")
     ocria_ok, ocria_detail = ocria_model_status()
+    fast_confidence = float(current_app.config.get("OCR_FAST_CONFIDENCE", 0.93))
 
     if backend in {"ocria", "ocria-nano", "liteparse"}:
         ocr_engine = "OCRia-nano-1" if ocria_ok else "OCRia-nano-1 unavailable"
         ocr_path = ocria_detail
         ocr_backend = "ocria-nano (required)"
     elif backend == "auto" and ocria_ok:
-        ocr_engine = "OCRia-nano-1"
+        ocr_engine = "Auto · Tesseract + OCRia-nano"
         ocr_path = ocria_detail
-        ocr_backend = "auto (OCRia-nano + Tesseract fallback)"
+        ocr_backend = (
+            f"auto (Tesseract first at ≥ {fast_confidence:.0%} confidence, "
+            "OCRia-nano otherwise)"
+        )
+    elif backend == "auto":
+        ocr_engine = "Tesseract" if tesseract else "Tesseract not found"
+        ocr_path = str(tesseract) if tesseract else "Set TESSERACT_CMD"
+        ocr_backend = "auto (Tesseract only · OCRia-nano unavailable)"
     else:
         ocr_engine = "Tesseract" if tesseract else "Tesseract not found"
         ocr_path = str(tesseract) if tesseract else "Set TESSERACT_CMD"
@@ -376,6 +384,7 @@ def settings():
             "ocr_engine": ocr_engine,
             "ocr_path": ocr_path,
             "ocr_backend": ocr_backend,
+            "ocr_fast_confidence": fast_confidence,
             "ocr_language": current_app.config["OCR_LANGUAGE"],
             "ocr_dpi": current_app.config["OCR_DPI"],
             "retention_hours": current_app.config["RETENTION_HOURS"],

@@ -149,9 +149,11 @@ Open <http://127.0.0.1:5000>.
 
 `lit models pull ocria-nano` is a one-time download of the optional handwriting
 model (about 78 MB). After that, OCR is fully local. `OCR_BACKEND=auto` in
-`.env` uses OCRia-nano-1 when LiteParse and the model are installed, and falls
-back to Tesseract otherwise. Set `OCR_BACKEND=ocria-nano` to require the model,
-or `OCR_BACKEND=tesseract` for the old printed-text-only behaviour.
+`.env` runs Tesseract first for confident printed text and switches to
+OCRia-nano-1 for handwriting or uncertain pages (confidence below
+`OCR_FAST_CONFIDENCE`, default `0.93`). Set `OCR_BACKEND=ocria-nano` to require
+the model for every page, or `OCR_BACKEND=tesseract` for the old
+printed-text-only behaviour.
 
 Tesseract is still recommended as the fallback for scanned images and scanned
 PDFs. If `tesseract` is not on `PATH`, set `TESSERACT_CMD` in `.env`, for example:

@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     max_upload_mb: int = 50
     retention_hours: int = 24
     ocr_backend: str = "auto"
+    ocr_fast_confidence: float = 0.93
     ocr_dpi: int = 300
     ocr_language: str = "eng"
     ocr_timeout: int = 120

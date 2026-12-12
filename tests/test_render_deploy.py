@@ -51,3 +51,13 @@ def test_no_password_keeps_local_behaviour(tmp_path):
     response = app.test_client().get("/")
 
     assert response.status_code == 200
+
+
+def test_fast_path_confidence_is_loaded_from_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("OCR_FAST_CONFIDENCE", "0.85")
+    monkeypatch.setenv("OCR_BACKEND", "auto")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+
+    app = create_app()
+
+    assert app.config["OCR_FAST_CONFIDENCE"] == 0.85
