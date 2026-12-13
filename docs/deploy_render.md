@@ -32,7 +32,7 @@ The Blueprint creates these; you only choose `SITE_PASSWORD`.
 | `OMP_NUM_THREADS` | `1` |
 | `OPENBLAS_NUM_THREADS` | `1` |
 | `MAX_UPLOAD_MB` | `25` |
-| `MAX_PAGES` | `25` |
+| `MAX_PAGES` | `100` |
 | `OCR_DPI` | `200` |
 | `RETENTION_HOURS` | `24` |
 | `WEB_THREADS` | `4` |
@@ -107,12 +107,13 @@ The SQLite database then lives at `/var/data/app.db`.
 
 ## Free-plan limits
 
-- **512 MB RAM / 0.1 CPU.** The Blueprint limits uploads to 25 MB, pages to 25,
-  and OCR to 200 DPI so a single document fits. `auto` runs fast Tesseract first
-  for confident printed text and only invokes the CPU-heavy OCRia-nano model for
-  handwriting or uncertain pages. On the free plan, a warm printed page completes
-  in roughly 15 seconds and a handwritten page in roughly 40 seconds (measured
-  with 0.1 CPU and 512 MB). Raise these only on a larger plan.
+- **512 MB RAM / 0.1 CPU.** The Blueprint limits uploads to 25 MB and pages to
+  100, and OCR to 200 DPI so a single document fits. `auto` runs fast Tesseract
+  first for confident printed text and only invokes the CPU-heavy OCRia-nano
+  model for handwriting or uncertain pages. On the free plan, a warm printed
+  page completes in roughly 15 seconds and a handwritten page in roughly 40
+  seconds (measured with 0.1 CPU and 512 MB). A 100-page document will therefore
+  take many minutes; raise the limits only on a larger plan.
 - **Sleep after 15 minutes idle.** The first request afterwards takes roughly
   30–60 seconds to wake the service.
 - **OCRia-nano is bundled.** The image downloads the Hugging Face model at build

@@ -22,11 +22,12 @@ services:
         sync: false
       - key: DATA_DIR
         value: /var/data
-      # Free instances have 512 MB RAM; keep OCR work modest.
+      # Free instances have 512 MB RAM; keep uploads modest. Pages are capped
+      # at 100, but large jobs take a long time on the free CPU.
       - key: MAX_UPLOAD_MB
         value: "25"
       - key: MAX_PAGES
-        value: "25"
+        value: "100"
       # The Docker image includes the OCRia-nano handwriting model. Auto uses
       # fast Tesseract for confident printed text and OCRia for handwriting.
       - key: OCR_BACKEND
