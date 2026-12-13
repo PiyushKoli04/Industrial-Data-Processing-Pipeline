@@ -80,14 +80,14 @@
       }
 
       const online = mode === "online";
-      if (modeTitle) modeTitle.textContent = online ? "Online" : "Offline";
+      if (modeTitle) modeTitle.textContent = online ? "Connected" : "Standard";
       if (modeCopy) {
         modeCopy.textContent = online
-          ? "Files are sent to the online service only after you tick the consent box on each upload. Results use the same DocumentResult v1 contract as offline mode."
-          : "Documents are processed on this computer. Nothing is uploaded. Switch to online mode only if a remote service is configured and you are ready to consent to each upload.";
+          ? "Files are sent to the connected service only after you tick the consent box on each upload. Results use the same result format as Standard mode."
+          : "Documents are processed inside the app. Nothing is uploaded. Switch to Connected mode only if a service is configured and you are ready to consent to each upload.";
       }
       if (modeBadge) {
-        modeBadge.innerHTML = `<span class="status-dot" aria-hidden="true"></span> ${online ? "Online · consent required" : "Offline by default"}`;
+        modeBadge.innerHTML = `<span class="status-dot" aria-hidden="true"></span> ${online ? "Connected · consent required" : "Standard by default"}`;
       }
       modeButtons.forEach((option) => {
         const active = option.getAttribute("data-mode-choice") === mode;
@@ -97,7 +97,7 @@
       restoreModeButtons();
       if (modeCard) modeCard.setAttribute("data-processing-mode", mode);
       if (modeStatus) modeStatus.textContent = `Saved. ${online ? "Each upload now asks for consent." : "No documents will be uploaded."}`;
-      showToast(online ? "Online mode enabled. Consent is required for every upload." : "Offline mode enabled.");
+      showToast(online ? "Connected mode enabled. Consent is required for every upload." : "Standard mode enabled.");
       window.setTimeout(() => window.location.reload(), 700);
     } catch (error) {
       restoreModeButtons();
@@ -108,7 +108,7 @@
 
   async function testRemoteHealth() {
     if (!remoteHealthButton || !remoteHealthResult) return;
-    remoteHealthResult.textContent = "Testing the online service…";
+    remoteHealthResult.textContent = "Testing the connected service…";
     remoteHealthResult.className = "remote-health";
     remoteHealthButton.disabled = true;
     try {
@@ -122,7 +122,7 @@
         data = {};
       }
       if (!response.ok) {
-        throw new Error(data.error || "The online service check failed.");
+        throw new Error(data.error || "The connected service check failed.");
       }
       const latency =
         data.latency_ms !== null && data.latency_ms !== undefined
@@ -132,13 +132,13 @@
       const version = data.version ? ` · service ${data.version}` : "";
       remoteHealthResult.textContent = `${data.detail || "No detail"}${latency}${version}`;
       showToast(
-        data.ok ? "Online service is reachable." : "Online service is not ready.",
+        data.ok ? "Connected service is reachable." : "Connected service is not ready.",
         data.ok ? "default" : "error"
       );
     } catch (error) {
       remoteHealthResult.className = "remote-health remote-health--error";
-      remoteHealthResult.textContent = error.message || "The online service check failed.";
-      showToast("Online service check failed.", "error");
+      remoteHealthResult.textContent = error.message || "The connected service check failed.";
+      showToast("Connected service check failed.", "error");
     } finally {
       remoteHealthButton.disabled = false;
     }
@@ -167,7 +167,7 @@
     healthContent.replaceChildren();
     const loading = document.createElement("p");
     loading.className = "muted";
-    loading.textContent = "Checking local setup…";
+    loading.textContent = "Checking setup…";
     healthContent.appendChild(loading);
 
     try {
@@ -179,7 +179,7 @@
       const summary = document.createElement("p");
       summary.className = `health-summary health-summary--${data.status || "error"}`;
       const labels = {
-        ok: `All checks passed. ${data.mode === "online" ? "Online document processing is ready." : "Local document processing is ready."}`,
+        ok: `All checks passed. Document processing is ready.`,
         attention: "Core checks passed. OCR needs attention before scanned documents can be processed.",
         error: "One or more required checks failed."
       };
@@ -191,13 +191,13 @@
       healthContent.append(summary, list);
 
       if (data.status === "ok") {
-        showToast("All local checks passed.");
+        showToast("All checks passed.");
       }
     } catch (error) {
       healthContent.replaceChildren();
       const failed = document.createElement("p");
       failed.className = "health-summary health-summary--error";
-      failed.textContent = "Could not run the health check. The local server did not answer.";
+      failed.textContent = "Could not run the health check. The server did not answer.";
       healthContent.appendChild(failed);
       showToast("Health check failed.", "error");
     }

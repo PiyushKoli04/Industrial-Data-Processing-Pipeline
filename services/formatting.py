@@ -72,7 +72,7 @@ def confidence_label(value: float | None) -> str:
 
 
 def processing_mode_label(mode: str | None) -> str:
-    return "Online" if str(mode or "offline").strip().lower() == "online" else "Offline"
+    return "Connected" if str(mode or "offline").strip().lower() == "online" else "Standard"
 
 
 def job_to_dict(job: dict[str, Any]) -> dict[str, Any]:

@@ -85,7 +85,7 @@ def _requested_source(value: Any) -> str:
     source = str(value or "rules").strip().lower()
     if source not in SUGGESTER_SOURCES:
         raise SuggestionUnavailable(
-            "SCHEMA_SUGGESTER must be rules, local or hosted; using the offline rules fallback."
+            "SCHEMA_SUGGESTER must be rules, local or hosted; using the built-in rules fallback."
         )
     return source
 
@@ -450,7 +450,7 @@ def select_suggester(
         model = str(config.get("LOCAL_LLM_MODEL") or "").strip()
         if not base_url or not model:
             raise SuggestionUnavailable(
-                "Local suggestions are not configured; set LOCAL_LLM_BASE_URL "
+                "Built-in suggestions are not configured; set LOCAL_LLM_BASE_URL "
                 "and LOCAL_LLM_MODEL."
             )
         client = OpenAICompatibleClient(
@@ -464,7 +464,7 @@ def select_suggester(
 
     if not _as_bool(config.get("HOSTED_LLM_ENABLED", False)):
         raise SuggestionUnavailable(
-            "Hosted suggestions are disabled; using the offline rules fallback."
+            "Hosted suggestions are disabled; using the built-in rules fallback."
         )
     base_url = str(config.get("HOSTED_LLM_BASE_URL") or "").strip()
     model = str(config.get("HOSTED_LLM_MODEL") or "").strip()

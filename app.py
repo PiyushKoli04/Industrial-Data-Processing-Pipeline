@@ -231,7 +231,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 "error.html",
                 code=500,
                 title="Something went wrong",
-                message="The local server hit an unexpected error. The document was not sent anywhere unless online processing was explicitly enabled for this upload.",
+                message="The server hit an unexpected error. The document was not sent anywhere unless connected processing was explicitly enabled for this upload.",
             ),
             500,
         )

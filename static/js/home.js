@@ -41,9 +41,9 @@
 
   function defaultUploadNote() {
     if (isOnline) {
-      return `PDF, JPG, PNG, TIF or TIFF · up to ${effectiveMaxMb} MB per file · sent to the online service only after consent.`;
+      return `PDF, JPG, PNG, TIF or TIFF · up to ${effectiveMaxMb} MB per file · sent to the connected service only after consent.`;
     }
-    return `PDF, JPG, PNG, TIF or TIFF · up to ${effectiveMaxMb} MB per file · processed locally.`;
+    return `PDF, JPG, PNG, TIF or TIFF · up to ${effectiveMaxMb} MB per file · processed inside the app.`;
   }
 
   function consentGiven() {
@@ -119,7 +119,7 @@
             ${icon(meta.icon, spinning.trim())}
             ${escapeHtml(meta.label)}
           </span>
-          <span class="file-type">${escapeHtml(job.mode_label || "Offline")} · ${escapeHtml((job.file_ext || "").toUpperCase())}</span>
+          <span class="file-type">${escapeHtml(job.mode_label || "Standard")} · ${escapeHtml((job.file_ext || "").toUpperCase())}</span>
         </div>
         <div class="job-card__body">
           <span class="file-mark" aria-hidden="true">${icon("file")}</span>
@@ -152,7 +152,7 @@
         emptyCopy.textContent = "Choose another day or show all documents.";
       } else {
         emptyTitle.textContent = "No documents yet";
-        emptyCopy.textContent = "Upload a PDF or image to start extracting text locally.";
+        emptyCopy.textContent = "Upload a PDF or image to start extracting text.";
       }
     }
   }
@@ -345,9 +345,9 @@
     if (!selectedFiles.length) return;
     if (!consentGiven()) {
       uploadNote.textContent =
-        "Online processing needs your explicit consent before any upload. Tick the consent box first.";
+        "Connected processing needs your explicit consent before any upload. Tick the consent box first.";
       window.DocuSheet?.showToast(
-        "Tick the consent box before uploading in online mode.",
+        "Tick the consent box before uploading in Connected mode.",
         "error"
       );
       if (consentCheckbox) consentCheckbox.focus();
@@ -384,7 +384,7 @@
       }
 
       window.DocuSheet.showToast(
-        `Queued ${jobs.length} document${jobs.length === 1 ? "" : "s"} for ${isOnline ? "online" : "local"} processing.`
+        `Queued ${jobs.length} document${jobs.length === 1 ? "" : "s"} for ${isOnline ? "connected" : "standard"} processing.`
       );
       if (errors.length) {
         window.DocuSheet.showToast(
@@ -415,7 +415,7 @@
         uploadNote.textContent = `${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"} ready. Consent is recorded for this upload.`;
       } else if (!consentCheckbox.checked && selectedFiles.length) {
         uploadNote.textContent =
-          "Consent is required before these files can be sent to the online service.";
+          "Consent is required before these files can be sent to the connected service.";
       }
     });
   }

@@ -104,7 +104,7 @@ class OfflineAdapter:
         ).result
 
     def health(self) -> AdapterHealth:
-        return AdapterHealth(ok=True, detail="Local processing pipeline is ready.")
+        return AdapterHealth(ok=True, detail="Document processing is ready.")
 
     # -- Local entry point -------------------------------------------------
     def process_document(

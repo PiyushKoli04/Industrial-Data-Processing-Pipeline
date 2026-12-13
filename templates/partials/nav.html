@@ -9,7 +9,7 @@
       </span>
       <span class="brand-copy">
         <strong>{{ app_name }}</strong>
-        <small>Offline studio</small>
+        <small>Document studio</small>
       </span>
     </a>
 
@@ -33,11 +33,11 @@
     </nav>
 
     <div class="rail-foot">
-      <p class="offline-pill{% if processing_mode == 'online' %} offline-pill--online{% endif %}"><span class="status-dot" aria-hidden="true"></span> {{ 'Online mode' if processing_mode == 'online' else 'Offline mode' }}</p>
+      <p class="offline-pill{% if processing_mode == 'online' %} offline-pill--online{% endif %}"><span class="status-dot" aria-hidden="true"></span> {{ 'Connected' if processing_mode == 'online' else 'Standard' }}</p>
       {% if processing_mode == 'online' %}
-        <p class="rail-note">Uploads are sent only with your consent. Remote host: {{ remote_host or 'not configured' }}.</p>
+        <p class="rail-note">Uploads are sent only with your consent. Service host: {{ remote_host or 'not configured' }}.</p>
       {% else %}
-        <p class="rail-note">Documents stay on this device. Nothing is uploaded.</p>
+        <p class="rail-note">Documents stay inside the app. Nothing is uploaded.</p>
       {% endif %}
     </div>
   </div>

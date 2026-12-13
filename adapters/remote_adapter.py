@@ -76,17 +76,17 @@ def remote_configured(base_url: str, token: str) -> tuple[bool, str]:
     url = str(base_url or "").strip()
     secret = str(token or "").strip()
     if not url:
-        return False, "REMOTE_SERVICE_URL is not set."
+        return False, "The service URL is not set."
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.netloc:
-        return False, "REMOTE_SERVICE_URL must be a complete http(s) URL."
+        return False, "The service URL must be a complete http(s) URL."
     if parts.username or parts.password:
-        return False, "REMOTE_SERVICE_URL must not contain embedded credentials."
+        return False, "The service URL must not contain embedded credentials."
     if parts.query or parts.fragment:
-        return False, "REMOTE_SERVICE_URL must not contain a query or fragment."
+        return False, "The service URL must not contain a query or fragment."
     if not secret:
-        return False, "REMOTE_SERVICE_TOKEN is not set."
-    return True, "The online service is configured."
+        return False, "The service token is not set."
+    return True, "The connected service is configured."
 
 
 class RemoteAdapter:
@@ -111,7 +111,7 @@ class RemoteAdapter:
             raise AdapterConfigurationError(reason)
         if max_upload_bytes <= 0:
             raise AdapterConfigurationError(
-                "The remote upload size limit must be greater than zero."
+                "The service upload size limit must be greater than zero."
             )
 
         self.base_url = base_url.rstrip("/")
@@ -145,7 +145,7 @@ class RemoteAdapter:
             message = str(exc)
             if "size limit" in message.lower():
                 raise AdapterSizeError(
-                    "The document is larger than the online service allows."
+                    "The document is larger than the connected service allows."
                 ) from exc
             raise AdapterValidationError(message) from exc
 
@@ -173,13 +173,13 @@ class RemoteAdapter:
                 )
         except httpx.TimeoutException as exc:
             raise AdapterTimeoutError(
-                "The online service did not answer in time. Your file is still "
-                "on this computer."
+                "The connected service did not answer in time. Your file is still "
+                "stored here."
             ) from exc
         except httpx.RequestError as exc:
             raise AdapterUnavailableError(
-                "The online service could not be reached. Your file is still "
-                "on this computer."
+                "The connected service could not be reached. Your file is still "
+                "stored here."
             ) from exc
 
         self._raise_for_status(response)
@@ -187,20 +187,20 @@ class RemoteAdapter:
             payload = response.json()
         except ValueError as exc:
             raise AdapterValidationError(
-                "The online service returned an invalid response."
+                "The connected service returned an invalid response."
             ) from exc
         try:
             result = DocumentResult.model_validate(payload)
         except ValidationError as exc:
             raise AdapterValidationError(
-                "The online service returned a result that does not match the "
+                "The connected service returned a result that does not match the "
                 "DocumentResult contract.",
                 detail=str(exc),
             ) from exc
 
         if result.job_id != resolved_job_id:
             raise AdapterValidationError(
-                "The online service returned a result for a different job."
+                "The connected service returned a result for a different job."
             )
         return result
 
@@ -218,13 +218,13 @@ class RemoteAdapter:
         except httpx.TimeoutException:
             return AdapterHealth(
                 ok=False,
-                detail="The online service health check timed out.",
+                detail="The connected service health check timed out.",
                 latency_ms=self._elapsed_ms(started),
             )
         except httpx.RequestError:
             return AdapterHealth(
                 ok=False,
-                detail="The online service could not be reached.",
+                detail="The connected service could not be reached.",
                 latency_ms=self._elapsed_ms(started),
             )
 
@@ -232,13 +232,13 @@ class RemoteAdapter:
         if response.status_code in {401, 403}:
             return AdapterHealth(
                 ok=False,
-                detail="The online service rejected the access token.",
+                detail="The connected service rejected the access token.",
                 latency_ms=latency,
             )
         if response.status_code != 200:
             return AdapterHealth(
                 ok=False,
-                detail=f"The online service health check returned HTTP {response.status_code}.",
+                detail=f"The connected service health check returned HTTP {response.status_code}.",
                 latency_ms=latency,
             )
         try:
@@ -247,9 +247,9 @@ class RemoteAdapter:
             payload = {}
         version = str(payload.get("version") or "") or None
         retention = payload.get("retention_hours")
-        detail = "Online service is ready."
+        detail = "Connected service is ready."
         if retention is not None:
-            detail += f" Remote retention: {retention} hour(s)."
+            detail += f" Service retention: {retention} hour(s)."
         return AdapterHealth(ok=True, detail=detail, version=version, latency_ms=latency)
 
     # -- Internals ---------------------------------------------------------
@@ -275,31 +275,31 @@ class RemoteAdapter:
 
         if status in {401, 403}:
             raise AdapterAuthError(
-                "The online service rejected the access token.",
+                "The connected service rejected the access token.",
                 detail=detail or None,
             )
         if status == 413:
             raise AdapterSizeError(
-                "The online service rejected the document size." + suffix,
+                "The connected service rejected the document size." + suffix,
                 detail=detail or None,
             )
         if status in {400, 415, 422}:
             raise AdapterValidationError(
-                "The online service rejected the document."
+                "The connected service rejected the document."
                 + (f" {detail}" if detail else ""),
                 detail=detail or None,
             )
         if status == 429:
             raise AdapterRateLimitError(
-                "The online service is busy. Try again shortly.",
+                "The connected service is busy. Try again shortly.",
                 detail=detail or None,
             )
         if 500 <= status < 600:
             raise AdapterServiceError(
-                "The online service could not process the document.",
+                "The connected service could not process the document.",
                 detail=detail or None,
             )
         raise AdapterServiceError(
-            f"The online service returned HTTP {status}.",
+            f"The connected service returned HTTP {status}.",
             detail=detail or None,
         )

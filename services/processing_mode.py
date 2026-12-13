@@ -45,7 +45,7 @@ def current_processing_mode() -> str:
 def save_processing_mode(mode: str) -> None:
     selected = str(mode or "").strip().lower()
     if selected not in VALID_MODES:
-        raise ValueError("Processing mode must be offline or online.")
+        raise ValueError("Processing mode must be Standard or Connected.")
     set_setting(get_db(), MODE_SETTING_KEY, selected)
 
 

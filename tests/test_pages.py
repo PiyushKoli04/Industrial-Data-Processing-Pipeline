@@ -32,7 +32,7 @@ def test_settings_page(client):
     response = client.get("/settings")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert "Offline" in html
+    assert "Standard" in html
     assert "Tesseract" in html
     assert "Statistical classifier" in html
     assert "Rules baseline" in html

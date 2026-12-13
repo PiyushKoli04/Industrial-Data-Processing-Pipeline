@@ -123,7 +123,7 @@ def _job_artifacts(job: dict) -> tuple[dict | None, list[dict]]:
         elif engine in {"ocria-nano", "ocria", "liteparse"}:
             engine_label = "OCRia-nano OCR (handwriting)"
         elif engine == "remote":
-            engine_label = "Online service"
+            engine_label = "Connected service"
         else:
             engine_label = "Tesseract OCR"
             if psm:
@@ -197,17 +197,16 @@ def job_detail(job_id: str):
         mode = "offline"
     messages = {
         "queued": (
-            "This document is waiting for the online worker. The file has "
-            "already been queued locally and will be uploaded only when the "
-            "worker starts."
+            "This document is waiting for the worker. It has already been "
+            "queued and will be uploaded only when the worker starts."
             if mode == "online"
-            else "This document is waiting for the local worker. This page updates automatically."
+            else "This document is waiting for the worker. This page updates automatically."
         ),
         "processing": (
-            "The consented upload is being processed by the online service. "
+            "The consented upload is being processed by the connected service. "
             "This page updates automatically."
             if mode == "online"
-            else "The local worker is reading pages and extracting text. "
+            else "Pages are being read and text is being extracted. "
             "This page updates automatically."
         ),
         "review": "Extraction is complete. Review the values, adjust the schema and export to Excel.",
@@ -329,14 +328,14 @@ def _suggester_status() -> str:
     if source == "local":
         model = str(current_app.config.get("LOCAL_LLM_MODEL") or "").strip()
         if not model:
-            return "Local model selected · not configured · rules fallback"
-        return f"Local model · {model}"
+            return "Built-in model selected · not configured · rules fallback"
+        return f"Built-in model · {model}"
     if source == "hosted":
         if not bool(current_app.config.get("HOSTED_LLM_ENABLED")):
             return "Hosted disabled · rules fallback"
         model = str(current_app.config.get("HOSTED_LLM_MODEL") or "").strip()
         return f"Hosted model · {model or 'not configured'}"
-    return "Rules · fully offline"
+    return "Rules · built-in"
 
 
 @bp.get("/settings")
@@ -372,7 +371,7 @@ def settings():
     return render_template(
         "settings.html",
         settings={
-            "mode": "Online" if mode == "online" else "Offline",
+            "mode": "Connected" if mode == "online" else "Standard",
             "mode_key": mode,
             "remote": remote,
             "remote_token_configured": bool(

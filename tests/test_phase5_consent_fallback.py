@@ -27,7 +27,7 @@ class SuccessfulRemoteStub:
         return make_result(job_id=job_id or "", file_name=file_name)
 
     def health(self) -> AdapterHealth:
-        return AdapterHealth(ok=True, detail="Stub online service is ready.")
+        return AdapterHealth(ok=True, detail="Stub connected service is ready.")
 
 
 class FailingRemoteStub:
@@ -39,11 +39,11 @@ class FailingRemoteStub:
     def process(self, file_bytes: bytes, file_name: str, *, job_id: str | None = None):
         type(self).calls.append(job_id or "")
         raise AdapterUnavailableError(
-            "The online service could not be reached. Your file is still on this computer."
+            "The connected service could not be reached. Your file is still stored here."
         )
 
     def health(self) -> AdapterHealth:
-        return AdapterHealth(ok=False, detail="Stub online service is unavailable.")
+        return AdapterHealth(ok=False, detail="Stub connected service is unavailable.")
 
 
 @pytest.fixture()
@@ -127,7 +127,7 @@ def test_online_mode_without_remote_configuration_stays_offline(tmp_path):
     )
     client = app.test_client()
     html = client.get("/").get_data(as_text=True)
-    assert "Offline" in html
+    assert "Standard" in html
     assert "data-online-consent" not in html
     health = client.get("/api/health").get_json()
     assert health["mode"] == "offline"
@@ -190,8 +190,8 @@ def test_online_upload_requires_explicit_consent(
     assert not pages_dir.exists() or not list(pages_dir.glob("*.png"))
 
     detail = online_client.get(f"/jobs/{job['id']}").get_data(as_text=True)
-    assert "Online service" in detail
-    assert "No locally stored page images" in detail
+    assert "Connected service" in detail
+    assert "No page images available" in detail
     assert 'src="None"' not in detail
 
 
@@ -212,15 +212,15 @@ def test_online_failure_asks_before_offline_fallback(
     assert status["status"] == "failed"
     assert status["fallback_available"] is True
     assert status["processing_mode"] == "online"
-    assert "online service" in status["error"].lower()
+    assert "connected service" in status["error"].lower()
     assert len(FailingRemoteStub.calls) == 1
 
     pages_dir = Path(online_app.config["PATHS"]["pages"]) / job_id
     assert not pages_dir.exists() or not list(pages_dir.glob("*.png"))
 
     detail = online_client.get(f"/jobs/{job_id}").get_data(as_text=True)
-    assert "Offline fallback available" in detail
-    assert "Process offline instead" in detail
+    assert "Fallback available" in detail
+    assert "Process here instead" in detail
 
     # Nothing may be retried automatically. The user must ask for this route.
     assert online_client.get(f"/api/jobs/{job_id}").get_json()["status"] == "failed"

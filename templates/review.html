@@ -103,11 +103,11 @@
       {% elif pages %}
         <div class="empty-panel empty-panel--flush">
           <span class="empty-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
-          <h3>No locally stored page images</h3>
+          <h3>No page images available</h3>
           {% if processing_mode == 'online' %}
-            <p>This result came from the online service. Only the contract result is stored here, so source page previews are unavailable. Field corrections and export still work normally.</p>
+            <p>This result came from the connected service. Only the contract result is stored here, so source page previews are unavailable. Field corrections and export still work normally.</p>
           {% else %}
-            <p>The source page images are no longer available, for example after the local retention period. Field corrections and export still work normally.</p>
+            <p>The source page images are no longer available, for example after the retention period. Field corrections and export still work normally.</p>
           {% endif %}
         </div>
       {% else %}

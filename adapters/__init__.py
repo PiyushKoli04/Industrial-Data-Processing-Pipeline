@@ -38,7 +38,7 @@ def build_adapter(
     ).strip().lower()
     if selected not in VALID_MODES:
         raise AdapterConfigurationError(
-            f"Unknown processing mode '{selected}'. Use offline or online."
+            f"Unknown processing mode '{selected}'. Use Standard or Connected."
         )
     if selected == "offline":
         return OfflineAdapter(config)

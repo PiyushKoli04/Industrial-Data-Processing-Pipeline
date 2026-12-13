@@ -5,9 +5,9 @@
 <div class="page">
   <header class="page-head">
     <div>
-      <p class="eyebrow">Local configuration</p>
+      <p class="eyebrow">Configuration</p>
       <h1>Settings</h1>
-      <p class="page-intro">Processing mode, online-service details and the local pipeline. Online mode is opt-in per upload and needs explicit consent.</p>
+      <p class="page-intro">Processing preferences, service details and the built-in pipeline. Connected mode is opt-in per upload and needs explicit consent.</p>
     </div>
   </header>
 
@@ -18,32 +18,32 @@
       <h2 id="mode-title">{{ settings.mode }}</h2>
       <p id="mode-copy">
         {% if settings.mode_key == 'online' %}
-          Files are sent to the online service only after you tick the consent box on each upload. Results use the same DocumentResult v1 contract as offline mode.
+          Files are sent to the connected service only after you tick the consent box on each upload. Results use the same DocumentResult v1 contract as Standard mode.
         {% else %}
-          Documents are processed on this computer. Nothing is uploaded. Switch to online mode only if a remote service is configured and you are ready to consent to each upload.
+          Documents are processed inside the app. Nothing is uploaded. Switch to Connected mode only if a service is configured and you are ready to consent to each upload.
         {% endif %}
       </p>
       <div class="mode-switch" role="group" aria-label="Processing mode">
-        <button class="mode-option{% if settings.mode_key == 'offline' %} is-active{% endif %}" type="button" data-mode-choice="offline" aria-pressed="{{ 'true' if settings.mode_key == 'offline' else 'false' }}">Offline</button>
-        <button class="mode-option{% if settings.mode_key == 'online' %} is-active{% endif %}" type="button" data-mode-choice="online" aria-pressed="{{ 'true' if settings.mode_key == 'online' else 'false' }}"{% if not settings.remote.configured %} disabled title="Configure REMOTE_SERVICE_URL and REMOTE_SERVICE_TOKEN first"{% endif %}>Online</button>
+        <button class="mode-option{% if settings.mode_key == 'offline' %} is-active{% endif %}" type="button" data-mode-choice="offline" aria-pressed="{{ 'true' if settings.mode_key == 'offline' else 'false' }}">Standard</button>
+        <button class="mode-option{% if settings.mode_key == 'online' %} is-active{% endif %}" type="button" data-mode-choice="online" aria-pressed="{{ 'true' if settings.mode_key == 'online' else 'false' }}"{% if not settings.remote.configured %} disabled title="Configure the service URL and token first"{% endif %}>Connected</button>
       </div>
-      <span class="settings-badge" id="mode-badge"><span class="status-dot" aria-hidden="true"></span> {{ 'Online · consent required' if settings.mode_key == 'online' else 'Offline by default' }}</span>
+      <span class="settings-badge" id="mode-badge"><span class="status-dot" aria-hidden="true"></span> {{ 'Connected · consent required' if settings.mode_key == 'online' else 'Standard by default' }}</span>
       <p class="mode-status" id="mode-status" aria-live="polite"></p>
       {% if not settings.remote.configured %}
-        <p class="mode-help" id="online-unavailable">{{ settings.remote.reason }} Set these values in <code>.env</code>, then restart the app.</p>
+        <p class="mode-help" id="online-unavailable">{{ settings.remote.reason }} Set the service URL and token in <code>.env</code>, then restart the app.</p>
       {% endif %}
     </section>
 
     <section class="settings-card" id="remote-card">
       <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span>
-      <p class="eyebrow">Online service</p>
+      <p class="eyebrow">Connected service</p>
       <h2>{{ 'Configured' if settings.remote.configured else 'Not configured' }}</h2>
       <p>{{ settings.remote.reason }} The access token is never shown here. Use HTTPS in production, and confirm the service's retention policy before consenting to uploads.</p>
       <dl class="info-list">
         <div><dt>Host</dt><dd class="info-list__path">{{ settings.remote.host or 'Not set' }}</dd></div>
         <div><dt>Token</dt><dd>{{ 'Configured' if settings.remote_token_configured else 'Not set' }}</dd></div>
-        <div><dt>Remote upload limit</dt><dd>{{ settings.remote.max_upload_mb }} MB</dd></div>
-        <div><dt>Remote retention</dt><dd>{% if settings.remote.retention_hours and settings.remote.retention_hours > 0 %}{{ settings.remote.retention_hours }} hour(s){% else %}Delete after processing{% endif %}</dd></div>
+        <div><dt>Upload limit</dt><dd>{{ settings.remote.max_upload_mb }} MB</dd></div>
+        <div><dt>Retention</dt><dd>{% if settings.remote.retention_hours and settings.remote.retention_hours > 0 %}{{ settings.remote.retention_hours }} hour(s){% else %}Delete after processing{% endif %}</dd></div>
         <div><dt>Request timeout</dt><dd>{{ settings.remote.timeout }} s</dd></div>
         <div><dt>TLS verification</dt><dd>{{ 'Enabled' if settings.remote_verify_tls else 'Disabled' }}</dd></div>
       </dl>
@@ -58,7 +58,7 @@
       <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg></span>
       <p class="eyebrow">OCR engine</p>
       <h2>{{ settings.ocr_engine }}</h2>
-      <p>Local handwriting and printed-text OCR. Printed pages use fast Tesseract first; handwriting and uncertain pages use OCRia-nano-1. Always review extracted handwriting.</p>
+      <p>Handwriting and printed-text OCR. Printed pages use fast Tesseract first; handwriting and uncertain pages use OCRia-nano-1. Always review extracted handwriting.</p>
       <dl class="info-list">
         <div><dt>Backend</dt><dd>{{ settings.ocr_backend }}</dd></div>
         <div><dt>Fast-path confidence</dt><dd>{{ (settings.ocr_fast_confidence * 100)|round|int }}%</dd></div>
@@ -73,7 +73,7 @@
     <section class="settings-card">
       <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-archive"></use></svg></span>
       <p class="eyebrow">Data &amp; privacy</p>
-      <h2>Local and temporary</h2>
+      <h2>Private and temporary</h2>
       <dl class="info-list">
         <div><dt>Retention</dt><dd>{{ settings.retention_hours }} hours</dd></div>
         <div><dt>Upload limit</dt><dd>{{ settings.max_upload_mb }} MB</dd></div>

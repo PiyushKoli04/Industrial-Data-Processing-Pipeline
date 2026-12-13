@@ -18,7 +18,7 @@
           <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
         </button>
       </label>
-      <span class="offline-chip{% if processing_mode == 'online' %} offline-chip--online{% endif %}"><span class="status-dot" aria-hidden="true"></span> {{ 'Online' if processing_mode == 'online' else 'Offline' }}</span>
+      <span class="offline-chip{% if processing_mode == 'online' %} offline-chip--online{% endif %}"><span class="status-dot" aria-hidden="true"></span> {{ 'Connected' if processing_mode == 'online' else 'Standard' }}</span>
     </div>
   </header>
 
@@ -49,7 +49,7 @@
               <span>
                 <strong>I consent to this upload.</strong>
                 The selected files will be sent over HTTPS to
-                <strong>{{ remote_host or 'the configured online service' }}</strong>
+                <strong>{{ remote_host or 'the configured service' }}</strong>
                 for processing. The service does not log document names or
                 contents and deletes the upload
                 {% if remote_retention_hours and remote_retention_hours > 0 %}
@@ -59,10 +59,10 @@
                 {% endif %}.
               </span>
             </label>
-            <p class="consent-note">Nothing is uploaded until you tick this box. If the online service fails, this app will ask you before any offline fallback.</p>
+            <p class="consent-note">Nothing is uploaded until you tick this box. If the connected service fails, this app will ask you before switching to the built-in reader.</p>
           </div>
         {% endif %}
-        <p class="upload-card__note" id="upload-note" aria-live="polite">PDF, JPG, PNG, TIF or TIFF · up to {{ [max_upload_mb, remote_max_upload_mb]|min if processing_mode == 'online' else max_upload_mb }} MB per file · {{ 'sent to the online service after consent' if processing_mode == 'online' else 'processed locally' }}.</p>
+        <p class="upload-card__note" id="upload-note" aria-live="polite">PDF, JPG, PNG, TIF or TIFF · up to {{ [max_upload_mb, remote_max_upload_mb]|min if processing_mode == 'online' else max_upload_mb }} MB per file · {{ 'sent to the connected service after consent' if processing_mode == 'online' else 'processed inside the app' }}.</p>
       </div>
       <div class="upload-card__art" aria-hidden="true">
         <svg class="hero-art" viewBox="0 0 320 280" fill="none">
@@ -116,7 +116,7 @@
         <li>
           <button class="quick-action" type="button" data-health-check>
             <span class="quick-icon"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span>
-            <span><strong>Health check</strong><small>Verify the local setup</small></span>
+            <span><strong>Health check</strong><small>Verify the setup</small></span>
             <svg class="icon quick-action__arrow" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
           </button>
         </li>
@@ -178,7 +178,7 @@
         <svg class="icon"><use href="#i-file"></use></svg>
       </span>
       <h3 id="documents-empty-title">No documents yet</h3>
-      <p id="documents-empty-copy">Upload a PDF or image to start extracting text locally.</p>
+      <p id="documents-empty-copy">Upload a PDF or image to start extracting text.</p>
       <button class="btn btn--dark" type="button" data-clear-filters hidden>Show all documents</button>
     </div>
 
@@ -188,7 +188,7 @@
       </span>
       <div>
         <h3>Could not load documents</h3>
-        <p>The local server did not answer. Your files are unchanged.</p>
+        <p>The server did not answer. Your files are unchanged.</p>
       </div>
       <button class="btn btn--light" type="button" data-retry-jobs>
         <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>

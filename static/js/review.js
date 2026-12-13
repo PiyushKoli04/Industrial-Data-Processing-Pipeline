@@ -183,11 +183,11 @@
   }
 
   function suggestionSource(record) {
-    if (!record) return "offline rules";
+    if (!record) return "built-in rules";
     const model = record.model ? ` (${record.model})` : "";
-    if (record.source === "local") return `local model${model}`;
+    if (record.source === "local") return `built-in model${model}`;
     if (record.source === "hosted") return `hosted model${model}`;
-    return "offline rules";
+    return "built-in rules";
   }
 
   function setSchemaStatus(message, tone, detail) {

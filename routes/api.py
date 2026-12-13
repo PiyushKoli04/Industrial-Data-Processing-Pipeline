@@ -143,7 +143,7 @@ def _suggester_check() -> dict[str, str]:
             "key": "schema_suggestions",
             "label": "Schema suggestions",
             "status": "ok",
-            "detail": "Rules-based suggestions are ready offline.",
+            "detail": "Rules-based suggestions are ready.",
         }
     if source == "local":
         model = str(current_app.config.get("LOCAL_LLM_MODEL") or "").strip()
@@ -153,13 +153,13 @@ def _suggester_check() -> dict[str, str]:
                 "key": "schema_suggestions",
                 "label": "Schema suggestions",
                 "status": "warning",
-                "detail": "Local model is selected but not configured; rules will be used.",
+                "detail": "Built-in model is selected but not configured; rules will be used.",
             }
         return {
             "key": "schema_suggestions",
             "label": "Schema suggestions",
             "status": "ok",
-            "detail": f"Local model configured: {model}",
+            "detail": f"Built-in model configured: {model}",
         }
     if not bool(current_app.config.get("HOSTED_LLM_ENABLED")):
         return {
@@ -203,17 +203,17 @@ def _remote_check(mode: str) -> dict[str, str]:
     if not remote["configured"]:
         return {
             "key": "remote_service",
-            "label": "Online service",
+            "label": "Connected service",
             "status": "error" if mode == "online" else "warning",
             "detail": str(remote["reason"]),
         }
     if mode == "offline":
         return {
             "key": "remote_service",
-            "label": "Online service",
+            "label": "Connected service",
             "status": "ok",
             "detail": (
-                f"Configured at {remote['host']}. Offline mode is active, so "
+                f"Configured at {remote['host']}. Standard mode is active, so "
                 "no network calls are made."
             ),
         }
@@ -223,7 +223,7 @@ def _remote_check(mode: str) -> dict[str, str]:
     except AdapterError as exc:
         return {
             "key": "remote_service",
-            "label": "Online service",
+            "label": "Connected service",
             "status": "error",
             "detail": str(exc),
         }
@@ -231,7 +231,7 @@ def _remote_check(mode: str) -> dict[str, str]:
     latency = f" ({health.latency_ms} ms)" if health.latency_ms is not None else ""
     return {
         "key": "remote_service",
-        "label": "Online service",
+        "label": "Connected service",
         "status": "ok" if health.ok else "error",
         "detail": f"{health.detail}{latency}",
     }
@@ -291,7 +291,7 @@ def health_snapshot() -> dict[str, object]:
             "key": "font",
             "label": "Bundled font",
             "status": "ok" if font_path.exists() else "error",
-            "detail": "Outfit font is available offline." if font_path.exists() else "Bundled font is missing.",
+            "detail": "Outfit font is available." if font_path.exists() else "Bundled font is missing.",
         }
     )
 
@@ -392,12 +392,12 @@ def update_processing_mode():
         return _json_error("Send a JSON object containing a mode.")
     mode = str(payload.get("mode") or "").strip().lower()
     if mode not in {"offline", "online"}:
-        return _json_error("Processing mode must be offline or online.")
+        return _json_error("Processing mode must be Standard or Connected.")
     if mode == "online":
         remote = remote_configuration()
         if not remote["configured"]:
             return _json_error(
-                f"{remote['reason']} Configure the online service before "
+                f"{remote['reason']} Configure the connected service before "
                 "switching modes.",
                 400,
             )
@@ -417,17 +417,15 @@ def update_processing_mode():
 def _job_stage(job: dict) -> str:
     mode = str(job.get("processing_mode") or "offline")
     if job["status"] == "queued":
-        if mode == "online":
-            return "Waiting for the online worker"
-        return "Waiting for the local worker"
+        return "Waiting for the worker"
     if job["status"] == "processing":
         progress = int(job.get("progress") or 0)
         if mode == "online":
             if progress < 20:
                 return "Preparing the consented upload"
             if progress < 90:
-                return "Waiting for the online service"
-            return "Saving the online result"
+                return "Waiting for the connected service"
+            return "Saving the result"
         if progress < 10:
             return "Validating the document"
         if progress < 90:
@@ -437,7 +435,7 @@ def _job_stage(job: dict) -> str:
         return "Text extraction complete"
     if job["status"] == "failed":
         if job.get("fallback_available"):
-            return "Waiting for your offline fallback decision"
+            return "Waiting for your fallback decision"
         return "Processing stopped"
     return "Ready"
 
@@ -834,8 +832,8 @@ def upload_documents():
         remote = remote_configuration()
         if not remote["configured"]:
             return _json_error(
-                f"Online mode is active but the remote service is not ready. "
-                f"{remote['reason']} Switch to offline mode in Settings.",
+                f"Connected mode is active but the service is not ready. "
+                f"{remote['reason']} Switch to Standard mode in Settings.",
                 503,
             )
         consent = str(request.form.get("consent") or "").strip().lower()
@@ -844,7 +842,7 @@ def upload_documents():
                 jsonify(
                     {
                         "error": (
-                            "Online processing needs your explicit consent "
+                            "Connected processing needs your explicit consent "
                             "before any upload."
                         ),
                         "consent_required": True,
@@ -889,9 +887,9 @@ def upload_documents():
                 validate_upload_metadata(original_name, actual_size, max_bytes)
             if processing_mode == "online" and actual_size > remote_max_bytes:
                 raise InvalidUploadError(
-                    "The online service accepts files up to "
+                    "The connected service accepts files up to "
                     f"{remote_max_bytes // (1024 * 1024)} MB. Switch to "
-                    "offline mode for larger files."
+                    "Standard mode for larger files."
                 )
 
             validate_document_file(
@@ -937,7 +935,7 @@ def fallback_job(job_id: str):
         return _json_error("Job not found.", 404)
     if job["status"] != "failed" or not job.get("fallback_available"):
         return _json_error(
-            "No offline fallback is waiting for this job.", 409
+            "No fallback is waiting for this job.", 409
         )
 
     update_job(
