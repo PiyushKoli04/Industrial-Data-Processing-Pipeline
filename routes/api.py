@@ -34,10 +34,13 @@ from services.schema_suggester import (
 from services.storage import (
     InvalidUploadError,
     UnsafePathError,
+    generated_upload_name,
     safe_job_dir,
     safe_join,
     validate_upload_metadata,
 )
+from services.suggestion_store import load_suggestion, write_suggestion
+from services.template_matching import rank_templates
 from services.templates_store import (
     TemplateError,
     delete_schema_template,
@@ -45,8 +48,6 @@ from services.templates_store import (
     list_saved_templates,
     save_schema_template,
 )
-from services.template_matching import rank_templates
-from services.suggestion_store import load_suggestion, write_suggestion
 from services.validation import CoercionError, normalise_field_value, validate_result
 
 bp = Blueprint("api", __name__, url_prefix="/api")
@@ -252,7 +253,7 @@ def health_snapshot() -> dict[str, object]:
                 "detail": "SQLite is ready.",
             }
         )
-    except Exception as exc:  # pragma: no cover - defensive
+    except Exception as exc:  # noqa: BLE001 - the health check reports any failure
         checks.append(
             {
                 "key": "database",
@@ -595,7 +596,7 @@ def update_records(job_id: str):
     try:
         for edit in field_edits:
             if not isinstance(edit, dict):
-                raise ValueError("Invalid field edit.")
+                raise TypeError("Invalid field edit.")
             page_number = int(edit.get("page") or 0)
             key = str(edit.get("key") or "")
             page = pages.get(page_number)
@@ -619,7 +620,7 @@ def update_records(job_id: str):
 
         for edit in cell_edits:
             if not isinstance(edit, dict):
-                raise ValueError("Invalid table cell edit.")
+                raise TypeError("Invalid table cell edit.")
             page_number = int(edit.get("page") or 0)
             table_id = str(edit.get("table_id") or "")
             table = tables.get((page_number, table_id))
@@ -877,9 +878,10 @@ def upload_documents():
             safe_name, extension = validate_upload_metadata(
                 original_name, declared_size, max_bytes
             )
+            stored_name = generated_upload_name(extension)
             upload_dir = safe_job_dir(paths["uploads"], job_id)
             upload_dir.mkdir(parents=True, exist_ok=True)
-            target = safe_join(upload_dir, safe_name)
+            target = safe_join(upload_dir, stored_name)
             storage.save(target)
 
             actual_size = target.stat().st_size
@@ -902,6 +904,7 @@ def upload_documents():
                 job_id,
                 safe_name,
                 extension,
+                stored_name=stored_name,
                 processing_mode=processing_mode,
                 consent_at=consent_at,
             )
@@ -910,7 +913,7 @@ def upload_documents():
             created.append(job_to_dict(current_job))
         except (InvalidUploadError, UnsafePathError, IngestionError) as exc:
             error_message = str(exc)
-        except Exception:  # pragma: no cover - defensive
+        except Exception:  # noqa: BLE001 - one file must not abort the batch
             error_message = "This file could not be queued. Try again."
 
         if error_message is not None:
@@ -928,27 +931,37 @@ def upload_documents():
     return jsonify(payload), 201
 
 
-@bp.post("/jobs/<job_id>/fallback")
-def fallback_job(job_id: str):
-    job = get_job(job_id)
-    if job is None:
-        return _json_error("Job not found.", 404)
-    if job["status"] != "failed" or not job.get("fallback_available"):
-        return _json_error(
-            "No fallback is waiting for this job.", 409
+def _stored_upload_path(job: dict) -> Path | None:
+    """Return the stored upload for a job, or ``None`` when it is gone."""
+    try:
+        upload_dir = safe_job_dir(
+            current_app.config["PATHS"]["uploads"], str(job["id"])
         )
+        path = safe_join(
+            upload_dir,
+            str(job.get("stored_name") or job["file_name"]),
+        )
+    except (KeyError, UnsafePathError):
+        return None
+    return path if path.is_file() else None
 
+
+def _requeue_job(job: dict, *, processing_mode: str | None = None) -> dict:
+    """Reset a failed job to ``queued`` and submit it to the worker."""
+    mode = str(processing_mode or job.get("processing_mode") or "offline")
+    if mode not in {"offline", "online"}:
+        mode = "offline"
     update_job(
-        job_id,
+        job["id"],
         status="queued",
         progress=0,
         error=None,
         fallback_available=0,
-        processing_mode="offline",
+        processing_mode=mode,
         result_path=None,
     )
-    enqueue_job(current_app._get_current_object(), job_id)
-    current_job = get_job(job_id) or job
+    enqueue_job(current_app._get_current_object(), job["id"])
+    current_job = get_job(job["id"]) or job
     payload = job_to_dict(current_job)
     payload.update(
         {
@@ -956,7 +969,37 @@ def fallback_job(job_id: str):
             "result_ready": bool(current_job.get("result_path")),
         }
     )
-    return jsonify(payload)
+    return payload
+
+
+@bp.post("/jobs/<job_id>/retry")
+def retry_job(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    if job["status"] != "failed":
+        return _json_error("Only failed jobs can be retried.", 409)
+    if _stored_upload_path(job) is None:
+        return _json_error(
+            "The stored upload is no longer available. Upload the file again.",
+            409,
+        )
+    return jsonify(_requeue_job(job))
+
+
+@bp.post("/jobs/<job_id>/fallback")
+def fallback_job(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    if job["status"] != "failed" or not job.get("fallback_available"):
+        return _json_error("No fallback is waiting for this job.", 409)
+    if _stored_upload_path(job) is None:
+        return _json_error(
+            "The stored upload is no longer available. Upload the file again.",
+            409,
+        )
+    return jsonify(_requeue_job(job, processing_mode="offline"))
 
 
 @bp.get("/jobs/<job_id>")

@@ -76,14 +76,33 @@
           <p>Your original upload is still stored here. It has not been processed by the built-in reader yet. Choose the fallback below to read the file with the built-in reader.</p>
         {% endif %}
       </div>
-      {% if fallback_available %}
-        <button class="btn btn--dark" type="button" data-fallback-job="{{ job.id }}">
-          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
-          Process here instead
-        </button>
-      {% else %}
-        <a class="btn btn--light" href="{{ url_for('pages.home') }}">Try another file</a>
-      {% endif %}
+      <div class="error-panel__actions">
+        {% if fallback_available %}
+          <button class="btn btn--light" type="button" data-retry-job="{{ job.id }}">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+            Retry
+          </button>
+          <button class="btn btn--dark" type="button" data-fallback-job="{{ job.id }}">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+            Process here instead
+          </button>
+        {% else %}
+          <button class="btn btn--dark" type="button" data-retry-job="{{ job.id }}">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+            Retry processing
+          </button>
+          <a class="btn btn--light" href="{{ url_for('pages.home') }}">Try another file</a>
+        {% endif %}
+      </div>
+    </div>
+  {% elif job.status == 'expired' %}
+    <div class="error-panel error-panel--compact" role="status">
+      <span class="error-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-archive"></use></svg></span>
+      <div>
+        <h3>Files removed</h3>
+        <p>{{ message }}</p>
+      </div>
+      <a class="btn btn--light" href="{{ url_for('pages.home') }}">Upload again</a>
     </div>
   {% endif %}
 

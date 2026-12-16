@@ -1,6 +1,6 @@
 # DocuSheet — Document to Excel
 
-offline-first document processing app. This repository currently contains **Phase 2 complete**, **Phase 3 code-complete**, **Phase 4 code-complete** and **Phase 5 code-complete**: the versioned contracts, local ingestion → preprocessing → OCR pipeline, field/table extraction, review workspace, schema editing, validation, XLSX export, reusable templates, a deterministic document-type rules baseline, per-type extraction profiles, template matching, a labelling workflow, an evaluation harness, a gated classifier training path, offline-first AI schema suggestions with mandatory approval, and an opt-in online processing mode with explicit per-upload consent and offline fallback.
+An offline-first document processing app. This repository currently contains **Phase 2 complete**, **Phase 3 code-complete**, **Phase 4 code-complete**, **Phase 5 code-complete** and **Phase 6 code-complete with remaining acceptance items pending**: the versioned contracts, local ingestion → preprocessing → OCR pipeline, field/table extraction, review workspace, schema editing, validation, XLSX export, reusable templates, a deterministic document-type rules baseline, per-type extraction profiles, template matching, a labelling workflow, an evaluation harness, a gated classifier training path, offline-first AI schema suggestions with mandatory approval, an opt-in online processing mode with explicit per-upload consent and offline fallback, plus local retention cleanup, failed-job retry, generated on-disk upload names, fail-closed public authentication, a 20-document synthetic smoke matrix, benchmark reporting, a Windows start script and the documentation set.
 
 Statistical classification is intentionally not trained yet. The labelled dataset has fewer than the required 30 verified samples per content type, so every class is reported as unsupported, the training script refuses to run, and no F1 target is claimed as met.
 
@@ -27,6 +27,9 @@ Schema suggestions use deterministic offline rules by default. A local OpenAI-co
 - Type validation for text, integer, decimal, date and boolean values; duplicate and low-confidence warnings
 - Formatted XLSX export with typed cells, freeze panes, autofilters, source columns and a `Review Required` sheet
 - Named template create/list/load/delete, stored locally in SQLite
+- Local retention cleanup: jobs older than `RETENTION_HOURS` are marked `expired` and their upload, page, result and export files are removed
+- Failed-job retry from the job page and `POST /api/jobs/<id>/retry`, reusing the stored upload and original processing mode
+- Generated on-disk upload names (`source.<ext>`); the sanitized original name is metadata only
 - `GET /api/jobs` with date filter and search; Stats counts from the jobs table
 - CSRF protection on mutating requests, path traversal checks, private file serving
 - Self-hosted Outfit variable font and inline SVG icon sprite — no CDN calls
@@ -52,7 +55,7 @@ Schema suggestions use deterministic offline rules by default. A local OpenAI-co
 - Support gate: 30 verified samples per content type, 20 verified `unknown` samples; under-sampled classes are never marked supported
 - Gated training path (`services/classifier.py`, `scripts/train_classifier.py`) for TF-IDF + logistic regression; it refuses to run until the gate is met
 - Settings shows the classifier status and the verified-label count
-- 10 synthetic benchmark documents carry provisional labels; they are **not** formal ground truth
+- 20 synthetic benchmark documents exist; 10 carry provisional labels and are **not** formal ground truth
 
 **Blocked**
 
@@ -60,7 +63,7 @@ Schema suggestions use deterministic offline rules by default. A local OpenAI-co
 - Classification macro F1 and receipt field exact-match exit targets: not measurable yet
 - Profile tuning against real-world layouts: code-complete, but needs verified examples before changing the defaults
 
-The rules baseline is active by default. A model is used only when `CLASSIFIER_MODEL_PATH` points to a trained bundle; otherwise the app stays on the deterministic path. Current provisional fixture agreement is 10/10 under the rules baseline. That is a smoke-test result on 10 synthetic documents, not a validated accuracy or F1 score. Full details are printed by `python scripts/evaluate.py`.
+The rules baseline is active by default. A model is used only when `CLASSIFIER_MODEL_PATH` points to a trained bundle; otherwise the app stays on the deterministic path. The 20-fixture smoke matrix includes 10 provisionally labelled documents, and those 10 agree 10/10 with the rules baseline. That is a smoke-test result on synthetic documents, not a validated accuracy or F1 score. Full details are printed by `python scripts/evaluate.py`.
 
 ## Phase 4 status
 
@@ -81,14 +84,17 @@ The rules baseline is active by default. A model is used only when `CLASSIFIER_M
 
 **Benchmark (provisional)**
 
-On the 10 synthetic fixtures, the rules suggester produced a valid schema for all
-9 documents with mapped sources and was accepted as-is for 8/9 (88.9%) against
-the provisional expected schemas in `labels/documents.jsonl`. The single
-rejection is `receipt.jpg`, where the title word `JPG` is extracted as an invoice
-number and the extra mapped column correctly prevents as-is acceptance.
-`rotated_scan.png` has no mapped sources and is excluded from this metric. This
-is a smoke-test result on synthetic documents, not verified ground truth, so the
-Phase 4 acceptance target remains pending until the labels are verified.
+On the 10 provisionally labelled fixtures, the rules suggester produced a valid
+schema for all 9 documents with mapped sources and was accepted as-is for 8/9
+(88.9%) against the provisional expected schemas in `labels/documents.jsonl`.
+The single rejection is `receipt.jpg`, where the title word `JPG` is extracted
+as an invoice number and the extra mapped column correctly prevents as-is
+acceptance. `rotated_scan.png` has no mapped sources and is excluded from this
+metric. The other 10 fixtures exercise blur, low light, handwriting, multi-page,
+rotation, dense tables, faint print, noise and template reuse but do not yet
+have labels. This is a smoke-test result on synthetic documents, not verified
+ground truth, so the Phase 4 acceptance target remains pending until the labels
+are verified.
 
 **Limitations**
 
@@ -125,16 +131,52 @@ included. See [docs/online_mode.md](docs/online_mode.md).
 - The remote service does not queue or persist results; the local app remains the system of record.
 - TLS and certificate management are the operator's responsibility at the deployment target.
 
+## Phase 6 status
+
+**Working**
+
+- Local retention cleanup runs at startup and every `CLEANUP_INTERVAL_MINUTES`; jobs older than `RETENTION_HOURS` are marked `expired` and their upload, page, result, suggestion and export files are removed. Templates and the database are kept. `RETENTION_HOURS=0` disables cleanup.
+- Failed jobs can be retried from the job page or `POST /api/jobs/<id>/retry`. Retry reuses the stored upload in the job's existing processing mode; the online-to-offline fallback remains a separate explicit action.
+- Uploads are stored as `data/uploads/<job_id>/source.<ext>`. The sanitized original name is kept only in the `jobs.file_name` column, and older rows fall back to it safely.
+- Render deployments fail closed: when `RENDER` is set and `SITE_PASSWORD` is empty, app creation raises a clear error instead of exposing an unauthenticated upload site.
+- The synthetic smoke matrix is now 20 documents: clean print, scanned, embedded text, mixed pages, multipage, rotated, blurred, low-light, handwriting-style, faint, noisy, dense ruled table and a template-reuse pair.
+- `scripts/benchmark_fixtures.py` writes per-fixture timings, engines, counts, warnings and status to `data/reports/phase2-benchmark.json`. A checked-in snapshot is in [docs/benchmark_report.md](docs/benchmark_report.md). It is synthetic evidence, not a verified accuracy benchmark.
+- `start.bat` creates the virtual environment, installs dependencies, runs `scripts/check_setup.py`, starts the app and opens the browser.
+- Documentation covers installation, architecture, the data contract, the user guide, troubleshooting and known limitations. A golden XLSX fixture test, a multi-document upload test and a template-reuse test were added.
+
+**Pending acceptance**
+
+- A clean installation on a fresh Windows machine was not executed in this environment; `start.bat` is written for that flow but the acceptance run is still required.
+- The under-10-seconds-per-page target is not asserted. The benchmark records observed timings, which depend on hardware and OCR engine.
+- The benchmark report is generated under `data/reports/`, which is ignored by git. A snapshot of the latest synthetic run is checked in at `docs/benchmark_report.md`; the JSON stays a release artifact.
+
 ## Deploy on Render
 
 A Docker-based Render Blueprint is included (`Dockerfile`, `serve.py`,
 `render.yaml`). It runs the app with Waitress behind Render's HTTPS, bakes in
-the OCRia-nano handwriting model plus Tesseract, and adds optional HTTP Basic
-auth via `SITE_PASSWORD`. See
-[docs/deploy_render.md](docs/deploy_render.md) for the step-by-step guide,
+the OCRia-nano handwriting model plus Tesseract, and requires HTTP Basic auth
+via `SITE_PASSWORD`; the service refuses to start when that value is missing.
+See [docs/deploy_render.md](docs/deploy_render.md) for the step-by-step guide,
 persistent-disk setup and free-plan limits.
 
+## Documentation
+
+- [Installation](docs/installation.md): requirements, Windows one-click start, manual setup, configuration and data layout.
+- [User guide](docs/user_guide.md): upload, review, schema editing, export, templates, retention and Connected mode.
+- [Architecture](docs/architecture.md): request flow, modules, adapters, storage, security and tests.
+- [Data contract](docs/data_contract.md): `DocumentResult` v1, `OutputSchema`, Excel rules and sidecar files.
+- [Troubleshooting](docs/troubleshooting.md): startup, OCR, upload, export, expired jobs, slow processing and logs.
+- [Known limitations](docs/known_limitations.md): accuracy, classification, scale, data and packaging limits.
+- [Synthetic benchmark report](docs/benchmark_report.md): latest smoke-run timings and warnings, with the not-verified caveat.
+- [Online mode](docs/online_mode.md): remote service, consent and fallback.
+- [Deploy on Render](docs/deploy_render.md): Blueprint, required auth, persistent disk and free-plan limits.
+
 ## Run
+
+On Windows, double-click `start.bat` to create the environment, install
+dependencies, run the setup check and open the app.
+
+Manual setup:
 
 ```bash
 python -m venv .venv
@@ -197,8 +239,8 @@ python scripts/label_documents.py --list
 python scripts/train_classifier.py
 ```
 
-- `python scripts/make_fixtures.py` writes the 10 synthetic benchmark files to `fixtures/`.
-- `python scripts/benchmark_fixtures.py` runs all 10 through ingestion, field/table extraction, classification, validation and XLSX export, then verifies each workbook opens.
+- `python scripts/make_fixtures.py` writes the 20 synthetic benchmark files to `fixtures/`.
+- `python scripts/benchmark_fixtures.py` runs all 20 through ingestion, field/table extraction, classification, validation and XLSX export, verifies each workbook opens, prints per-file timings and writes `data/reports/phase2-benchmark.json`.
 - `python scripts/evaluate.py` scores the rules baseline against the labels and writes `data/reports/phase3-evaluation.json`. It marks under-sampled classes as unsupported instead of printing a target as met. Add `--suggester rules|local|hosted` and `--report data/reports/phase4.json` to benchmark schema suggestions.
 - `python scripts/train_classifier.py` checks the verified-sample gate before importing scikit-learn. With the current dataset it prints the missing counts and exits with code 2; no model is written.
 - `python scripts/label_documents.py --list` shows verified/total counts and unlabelled fixture files. Add labels with `python scripts/label_documents.py fixtures/name.png --label invoice`; use `--verified` only after checking the document.
@@ -210,6 +252,7 @@ python scripts/train_classifier.py
 - Phase 2 tests cover field and table extraction, schema generation, document/page mapping, validation, XLSX cell types and formats, review/schema APIs, exports, template CRUD and an embedded-PDF pipeline that runs ingestion → extraction → validation → workbook.
 - Phase 3 tests cover type rules, unknown gating, per-type profiles, template matching, label-file validation, support counts, the classifier gate and the classification/field/text/table metric calculations.
 - Phase 4 tests cover summary privacy, rules fallback, invalid JSON and one-retry behaviour, invented fields/constants/duplicate sources, hosted-disabled safety, sidecar storage, approval gating, export `409`/`200`, edited-vs-as-is metadata and the offline suggestion → approval → XLSX path.
+- Phase 6 tests cover retention cleanup (old/recent/sample/disabled/invalid-id), failed-job retry (success, wrong status, missing upload, mode preservation), fail-closed Render auth, generated on-disk upload names, multi-document uploads, template reuse on a second document, the golden workbook output and the benchmark report summary.
 
 ## API
 
@@ -224,13 +267,14 @@ python scripts/train_classifier.py
 | `GET` | `/api/jobs/<id>/validate` | Validate the approved schema and return preview rows, the pending suggestion and `schema_status` |
 | `POST` | `/api/jobs/<id>/schema` | Approve/save the output schema; records suggestion approval metadata |
 | `GET` | `/api/jobs/<id>/export.xlsx` | Download the generated workbook; returns `409` until a schema is approved |
+| `POST` | `/api/jobs/<id>/retry` | Retry a failed job with its stored upload in the same processing mode |
 | `GET` | `/api/jobs/<id>/templates/match` | Rank saved templates against the result's fields and tables |
 | `GET` | `/api/templates` | List saved schema templates |
 | `POST` | `/api/templates` | Save a named schema template |
 | `DELETE` | `/api/templates/<id>` | Delete a template |
 | `GET` | `/api/health` | Database, storage, font, Tesseract, handwriting-OCR and schema-suggester checks |
 
-Uploaded source files live under `data/uploads/<job_id>/`, page images under `data/pages/<job_id>/`, results under `data/results/`, and workbooks under `data/exports/`. They are served only through the authorized job routes.
+Uploaded source files live under `data/uploads/<job_id>/` as generated `source.<ext>` names, page images under `data/pages/<job_id>/`, results under `data/results/`, and workbooks under `data/exports/`. They are served only through the authorized job routes. The original file name is stored in the database as metadata, not used as a path.
 
 `GET /api/jobs/<id>/result` returns the versioned result including `document_type.label` and `document_type.confidence`. Low-confidence or conflicting classifications return `unknown` with confidence `0.0`; the document still flows through the normal review and export routes.
 

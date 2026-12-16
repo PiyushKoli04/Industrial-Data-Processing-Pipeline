@@ -1,14 +1,17 @@
-"""Generate the ten synthetic Phase 1 benchmark documents.
+"""Generate the twenty synthetic Phase 1/6 benchmark documents.
 
 The files contain no personal data. They are intentionally simple so that the
-pipeline can be exercised end to end without shipping scanned paper.
+pipeline can be exercised end to end without shipping scanned paper. The set
+covers clean print, rotation, blur, low contrast, low light, noise, handwriting,
+ruled tables, embedded text, mixed pages and template reuse.
 """
 
 from __future__ import annotations
 
+import random
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 try:
     import pymupdf as fitz
@@ -23,9 +26,18 @@ FONT_CANDIDATES = [
     Path(r"C:\Windows\Fonts\segoeui.ttf"),
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
 ]
+HANDWRITING_FONT_CANDIDATES = [
+    Path(r"C:\Windows\Fonts\comic.ttf"),
+    Path(r"C:\Windows\Fonts\segoeuii.ttf"),
+    Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf"),
+]
 
 
-def _font(size: int) -> ImageFont.FreeTypeFont:
+def _font(size: int, handwriting: bool = False) -> ImageFont.FreeTypeFont:
+    candidates = HANDWRITING_FONT_CANDIDATES if handwriting else FONT_CANDIDATES
+    for path in candidates:
+        if path.is_file():
+            return ImageFont.truetype(str(path), size)
     for path in FONT_CANDIDATES:
         if path.is_file():
             return ImageFont.truetype(str(path), size)
@@ -42,11 +54,14 @@ def draw_page(
     rotate: float = 0.0,
     ink: str = "#111111",
     paper: str = "white",
+    handwriting: bool = False,
+    blur: float = 0.0,
+    noise: int = 0,
 ) -> Path:
     image = Image.new("RGB", size, paper)
     draw = ImageDraw.Draw(image)
-    font = _font(52)
-    title_font = _font(64)
+    font = _font(52, handwriting=handwriting)
+    title_font = _font(64, handwriting=handwriting)
     y = 70
     for index, line in enumerate(lines):
         draw.text(
@@ -57,7 +72,18 @@ def draw_page(
         )
         y += 95
     if rotate:
-        image = image.rotate(rotate, expand=False, fillcolor="white")
+        image = image.rotate(rotate, expand=False, fillcolor=paper)
+    if blur:
+        image = image.filter(ImageFilter.GaussianBlur(blur))
+    if noise:
+        rng = random.Random(2026)
+        pixels = image.load()
+        width, height = image.size
+        for _ in range(noise):
+            x = rng.randrange(width)
+            y_pos = rng.randrange(height)
+            shade = rng.randrange(0, 150)
+            pixels[x, y_pos] = (shade, shade, shade)
     image.save(path)
     return path
 
@@ -100,6 +126,63 @@ def mixed_pdf(path: Path, image_path: Path) -> Path:
     return path
 
 
+def form_pdf(path: Path, pages: int = 3) -> Path:
+    document = fitz.open()
+    for index in range(pages):
+        page = document.new_page(width=595, height=842)
+        page.insert_text((60, 75), f"APPLICATION FORM {index + 1}", fontsize=26)
+        page.insert_text((60, 115), "Name Navin", fontsize=18)
+        page.insert_text(
+            (60, 150), f"Roll Number 2026-{1000 + index}", fontsize=16
+        )
+        page.insert_text((60, 185), "Course Data Entry", fontsize=16)
+        page.insert_text((60, 230), "I confirm the details above.", fontsize=14)
+    document.save(path)
+    document.close()
+    return path
+
+
+def dense_table(path: Path) -> Path:
+    image = Image.new("RGB", (1400, 900), "white")
+    draw = ImageDraw.Draw(image)
+    title_font = _font(58)
+    font = _font(38)
+    draw.text((70, 55), "EVALUATION SHEET", fill="#111111", font=title_font)
+    headers = ["Student", "Roll No", "Score", "Grade"]
+    columns = [70, 470, 800, 1080, 1330]
+    top = 170
+    row_height = 95
+    for row in range(6):
+        y = top + row * row_height
+        draw.line((columns[0], y, columns[-1], y), fill="#333333", width=3)
+    for x in columns:
+        draw.line((x, top, x, top + 5 * row_height), fill="#333333", width=3)
+    for index, header in enumerate(headers):
+        draw.text(
+            (columns[index] + 12, top + 24),
+            header,
+            fill="#111111",
+            font=font,
+        )
+    rows = [
+        ["Aarav", "2026-0042", "88", "A"],
+        ["Meera", "2026-0043", "91", "A"],
+        ["Rohan", "2026-0044", "76", "B"],
+        ["Isha", "2026-0045", "84", "B"],
+        ["Kabir", "2026-0046", "95", "A"],
+    ]
+    for row_index, values in enumerate(rows, start=1):
+        for column_index, value in enumerate(values):
+            draw.text(
+                (columns[column_index] + 12, top + row_index * row_height + 24),
+                value,
+                fill="#111111",
+                font=font,
+            )
+    image.save(path)
+    return path
+
+
 def build_fixtures(directory: Path | None = None) -> list[dict[str, str]]:
     directory = Path(directory or FIXTURE_DIR)
     directory.mkdir(parents=True, exist_ok=True)
@@ -122,6 +205,45 @@ def build_fixtures(directory: Path | None = None) -> list[dict[str, str]]:
         ["LOW CONTRAST INVOICE", "Invoice 7781", "Total 270.00"],
         ink="#777777",
         paper="#efefef",
+    )
+    blurred = draw_page(
+        directory / "blurred_receipt.png",
+        ["SCANNED RECEIPT", "Bluepeak Supplies", "Total 88.25", "Thank you"],
+        blur=1.1,
+    )
+    low_light = draw_page(
+        directory / "low_light_form.png",
+        ["APPLICATION FORM", "Name Navin", "Roll Number 2026-0043", "Course Data Entry"],
+        ink="#e8e8e8",
+        paper="#2b2b2b",
+    )
+    handwritten = draw_page(
+        directory / "handwritten_note.png",
+        ["HANDWRITTEN NOTE", "Name Navin", "Total 75.00", "Paid"],
+        handwriting=True,
+    )
+    rotated_invoice = draw_page(
+        directory / "rotated_invoice.png",
+        ["INVOICE 9001", "Date 2026-12-05", "Total 310.00"],
+        rotate=2.0,
+    )
+    faint = draw_page(
+        directory / "faint_scan.png",
+        ["FAINT INVOICE", "Invoice 8110", "Total 64.00"],
+        ink="#9a9a9a",
+    )
+    noisy = draw_page(
+        directory / "noisy_receipt.png",
+        ["NOISY RECEIPT", "Bluepeak Supplies", "Total 52.75"],
+        noise=700,
+    )
+    template_a = draw_page(
+        directory / "template_invoice_a.png",
+        ["INVOICE TEMPLATE", "Invoice 3001", "Date 2026-12-06", "Total 150.00"],
+    )
+    template_b = draw_page(
+        directory / "template_invoice_b.png",
+        ["INVOICE TEMPLATE", "Invoice 3002", "Date 2026-12-07", "Total 175.00"],
     )
 
     fixtures: list[dict[str, str]] = []
@@ -163,6 +285,24 @@ def build_fixtures(directory: Path | None = None) -> list[dict[str, str]]:
         mixed_pdf(directory / "mixed_document.pdf", receipt),
         "embedded + scanned pages",
     )
+    add("blurred_receipt.png", blurred, "blurred scan")
+    add("low_light_form.png", low_light, "low-light form")
+    add("handwritten_note.png", handwritten, "handwriting-style note")
+    add(
+        "multi_page_form.pdf",
+        form_pdf(directory / "multi_page_form.pdf"),
+        "3 embedded pages",
+    )
+    add("rotated_invoice.png", rotated_invoice, "rotation fixture")
+    add(
+        "dense_table.png",
+        dense_table(directory / "dense_table.png"),
+        "ruled evaluation table",
+    )
+    add("faint_scan.png", faint, "faint print")
+    add("noisy_receipt.png", noisy, "noise fixture")
+    add("template_invoice_a.png", template_a, "template reuse A")
+    add("template_invoice_b.png", template_b, "template reuse B")
 
     first = Image.open(receipt)
     second = Image.open(form)
