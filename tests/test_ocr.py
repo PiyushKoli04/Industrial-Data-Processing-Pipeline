@@ -6,7 +6,10 @@ import pytest
 from services.ocr import (
     LiteParseEngine,
     OcrUnavailableError,
+    OcrWord,
     TesseractEngine,
+    _merge_fill_words,
+    _upgrade_anchor_words,
     find_tesseract,
     ocria_model_status,
 )
@@ -50,6 +53,47 @@ def test_tesseract_reads_a_clean_page():
         x0, y0, x1, y1 = word.bbox
         assert 0 <= x0 < x1 <= 1200
         assert 0 <= y0 < y1 <= 620
+
+
+def test_anchor_upgrade_prefers_cleaner_date():
+    primary = [OcrWord(text="9/2", bbox=(200, 620, 270, 660), confidence=0.37)]
+    candidates = [
+        OcrWord(text="4/12", bbox=(190, 624, 269, 680), confidence=0.46),
+        OcrWord(text="(9/12", bbox=(190, 624, 269, 680), confidence=0.83),
+    ]
+    merged = _upgrade_anchor_words(primary, candidates)
+    assert [word.text for word in merged] == ["9/12"]
+
+
+def test_anchor_upgrade_repairs_item_codes():
+    primary = [
+        OcrWord(text="T-O1", bbox=(306, 705, 387, 735), confidence=0.0),
+        OcrWord(text="44", bbox=(345, 1625, 388, 1657), confidence=0.92),
+    ]
+    candidates = [
+        OcrWord(text="T-Oll", bbox=(306, 705, 387, 735), confidence=0.87),
+        OcrWord(text="M-44", bbox=(298, 1601, 388, 1658), confidence=0.87),
+    ]
+    merged = _upgrade_anchor_words(primary, candidates)
+    assert [word.text for word in merged] == ["T-011", "M-44"]
+
+
+def test_anchor_upgrade_rejects_noisier_date():
+    primary = [OcrWord(text="9/7", bbox=(192, 1367, 259, 1408), confidence=0.21)]
+    candidates = [OcrWord(text="9/'7", bbox=(192, 1367, 259, 1408), confidence=0.21)]
+    merged = _upgrade_anchor_words(primary, candidates)
+    assert [word.text for word in merged] == ["9/7"]
+
+
+def test_fill_merge_adds_y_and_quantity_but_ignores_edge_noise():
+    primary = [OcrWord(text="9/2", bbox=(200, 620, 270, 660), confidence=0.5)]
+    extra = [
+        OcrWord(text="y", bbox=(1520, 640, 1545, 680), confidence=0.9),
+        OcrWord(text="3", bbox=(1030, 700, 1045, 730), confidence=0.9),
+        OcrWord(text="7", bbox=(1730, 640, 1745, 670), confidence=0.9),
+    ]
+    merged = _merge_fill_words(primary, extra, page_width=1752)
+    assert [word.text for word in merged] == ["9/2", "Y", "3"]
 
 
 def test_missing_tesseract_has_a_clear_error(tmp_path):

@@ -5,9 +5,11 @@ from datetime import date, datetime
 import pytest
 
 from schemas import ColumnSource, ColumnSpec, FieldValue, OutputSchema, SheetSpec
+from services.mapping import MappedCell, MappedRecord
 from services.schema_builder import suggest_schema
 from services.validation import (
     CoercionError,
+    _infer_dayfirst,
     coerce_value,
     normalise_field_value,
     validate_result,
@@ -34,6 +36,27 @@ from tests.phase2_fixtures import custom_schema, make_result
 )
 def test_coerce_value(value, data_type, expected):
     assert coerce_value(value, data_type) == expected
+
+
+def test_coerce_value_respects_month_first_hint():
+    assert coerce_value("9/12", "date", dayfirst=False) == date(2026, 9, 12)
+    assert coerce_value("12/04/2026", "date", dayfirst=True) == date(2026, 4, 12)
+
+
+def test_infer_dayfirst_detects_month_first_ledger_column():
+    records = [
+        MappedRecord("Table 1", index, {"date": MappedCell(value=value)})
+        for index, value in enumerate(["9/12", "9/13", "9/19"], start=1)
+    ]
+    assert _infer_dayfirst(records, "date") is False
+
+
+def test_infer_dayfirst_keeps_day_first_when_unambiguous():
+    records = [
+        MappedRecord("Table 1", 1, {"date": MappedCell(value="13/09")}),
+        MappedRecord("Table 1", 2, {"date": MappedCell(value="14/09")}),
+    ]
+    assert _infer_dayfirst(records, "date") is True
 
 
 @pytest.mark.parametrize(

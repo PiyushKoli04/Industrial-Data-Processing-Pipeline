@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 import threading
@@ -73,6 +74,247 @@ def find_tesseract(configured: str = "") -> Path | None:
         if path.is_file():
             return path
     return None
+
+
+def _to_gray(image: np.ndarray) -> np.ndarray:
+    if image.ndim == 2:
+        return image
+    if image.shape[2] == 4:
+        return cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)
+    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+
+def _numeric_word_count(result: PageOcr) -> int:
+    return sum(1 for word in result.words if any(ch.isdigit() for ch in word.text))
+
+
+def _should_try_columnar(result: PageOcr) -> bool:
+    """Numeric-heavy pages are usually tables where PSM 11 reads columns."""
+    word_count = len(result.words)
+    if word_count < 20:
+        return False
+    numeric = _numeric_word_count(result)
+    return numeric >= 8 and numeric / float(word_count) >= 0.12
+
+
+def _columnar_score(result: PageOcr) -> tuple[int, int, float, int]:
+    return (
+        _numeric_word_count(result),
+        len(result.words),
+        result.confidence,
+        len(result.text),
+    )
+
+
+def _bbox_area(bbox: tuple[float, float, float, float]) -> float:
+    return max(0.0, bbox[2] - bbox[0]) * max(0.0, bbox[3] - bbox[1])
+
+
+def _overlap_ratio(
+    first: tuple[float, float, float, float],
+    second: tuple[float, float, float, float],
+) -> float:
+    x0 = max(first[0], second[0])
+    y0 = max(first[1], second[1])
+    x1 = min(first[2], second[2])
+    y1 = min(first[3], second[3])
+    intersection = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    smallest = min(_bbox_area(first), _bbox_area(second))
+    return intersection / smallest if smallest > 0 else 0.0
+
+
+def _word_height(word: OcrWord) -> float:
+    return max(1.0, word.bbox[3] - word.bbox[1])
+
+
+def _median_height(words: list[OcrWord]) -> float:
+    heights = sorted(_word_height(word) for word in words)
+    return heights[len(heights) // 2] if heights else 1.0
+
+
+def _is_junk_box(word: OcrWord, median_height: float) -> bool:
+    """True for scanner artefacts: huge boxes or pure punctuation."""
+    if _word_height(word) > 2.6 * median_height:
+        return True
+    return not any(ch.isalnum() for ch in word.text)
+
+
+def _merge_extra_words(
+    primary: list[OcrWord], extra: list[OcrWord]
+) -> list[OcrWord]:
+    """Add words the thresholded pass missed, replacing junk boxes.
+
+    Spiral binding and stamps produce oversized boxes that swallow real text
+    on the binary pass. When a display-image word sits fully inside such a
+    box, it is trusted and the junk box is dropped.
+    """
+    if not primary or not extra:
+        return list(primary)
+    median_height = _median_height(primary)
+    merged = list(primary)
+    for word in extra:
+        text = word.text.strip()
+        if not text or not any(ch.isalnum() for ch in text):
+            continue
+        overlaps = [
+            (ratio, existing)
+            for existing in primary
+            if (ratio := _overlap_ratio(word.bbox, existing.bbox)) >= 0.55
+        ]
+        if overlaps:
+            enclosed = all(
+                ratio >= 0.8
+                and (
+                    _is_junk_box(existing, median_height)
+                    or (
+                        existing.bbox[2] - existing.bbox[0] > 4.0 * median_height
+                        and word.bbox[2] - word.bbox[0]
+                        < 0.6 * (existing.bbox[2] - existing.bbox[0])
+                    )
+                )
+                for ratio, existing in overlaps
+            )
+            if not enclosed:
+                continue
+            for _ratio, existing in overlaps:
+                if existing in merged:
+                    merged.remove(existing)
+            if word.confidence < 0.2 and not any(ch.isdigit() for ch in text):
+                continue
+        elif word.confidence < 0.2:
+            continue
+        merged.append(word)
+    return merged
+
+
+_FILL_TOKEN = re.compile(
+    r"(?:[YN]|\d{1,3}|\d{1,2}\s*[/\\\-.]\s*\D{0,2}\d{1,2})",
+    re.IGNORECASE,
+)
+_ANCHOR_DATE = re.compile(
+    r"^\D{0,2}\d{1,2}\s*[/\\\-.]\s*\D{0,2}\d{1,2}\D{0,2}$",
+    re.IGNORECASE,
+)
+_ANCHOR_CODE = re.compile(
+    r"^[A-Za-z0-9]{1,4}\s*-\s*[A-Za-z0-9]{2,4}$",
+    re.IGNORECASE,
+)
+
+
+def _clean_fill_token(text: str) -> str:
+    return re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", text or "")
+
+
+def _anchor_kind(text: str) -> str | None:
+    token = _clean_fill_token(text)
+    if _ANCHOR_DATE.fullmatch(token):
+        return "date"
+    if _ANCHOR_CODE.fullmatch(token):
+        return "code"
+    return None
+
+
+def _normalise_anchor_text(text: str, kind: str) -> str:
+    token = _clean_fill_token(text)
+    if kind != "code" or "-" not in token:
+        return token
+    prefix, _, suffix = token.rpartition("-")
+    if any(ch.isdigit() or ch in "Il" for ch in suffix):
+        suffix = suffix.translate(str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1"}))
+    return f"{prefix}-{suffix}"
+
+
+def _anchor_quality(kind: str, text: str) -> tuple[int, ...]:
+    """Score how much a date/code token looks like clean printed text."""
+    digits = sum(1 for ch in text if ch.isdigit())
+    if kind == "date":
+        clean = all(ch.isdigit() or ch in "/-." for ch in text)
+        return (int(clean), digits, len(text))
+    alnum = "".join(ch for ch in text if ch.isalnum())
+    prefix = int(bool(re.match(r"^[A-Za-z]{1,4}-", text)))
+    return (int(all(ch.isalnum() or ch == "-" for ch in text)), digits, prefix, len(alnum))
+
+
+def _upgrade_anchor_words(
+    primary: list[OcrWord], extra: list[OcrWord]
+) -> list[OcrWord]:
+    """Replace noisy date/code cells with a cleaner read from another pass."""
+    merged = list(primary)
+    for candidate in extra:
+        raw = _clean_fill_token(candidate.text)
+        kind = _anchor_kind(raw)
+        if kind is None:
+            continue
+        text = _normalise_anchor_text(raw, kind)
+        best_index = -1
+        best_ratio = 0.0
+        for index, existing in enumerate(merged):
+            existing_text = _clean_fill_token(existing.text)
+            existing_kind = _anchor_kind(existing_text)
+            if existing_kind != kind and not (
+                kind == "code" and existing_text.isdigit() and len(existing_text) <= 4
+            ):
+                continue
+            ratio = _overlap_ratio(candidate.bbox, existing.bbox)
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_index = index
+        if best_index < 0 or best_ratio < 0.5:
+            continue
+        current = _normalise_anchor_text(merged[best_index].text, kind)
+        current_score = _anchor_quality(kind, current) + (
+            merged[best_index].confidence,
+        )
+        candidate_score = _anchor_quality(kind, text) + (candidate.confidence,)
+        if candidate_score <= current_score:
+            continue
+        merged[best_index] = OcrWord(
+            text=text,
+            bbox=candidate.bbox,
+            confidence=candidate.confidence,
+        )
+    return merged
+
+
+def _merge_fill_words(
+    primary: list[OcrWord],
+    extra: list[OcrWord],
+    page_width: float | None = None,
+) -> list[OcrWord]:
+    """Fill isolated table cells (Y/N, quantities, dates) from a second pass.
+
+    PSM 6 keeps line order but often sees short cells that PSM 11 skips.
+    Only tokens that are unambiguous on their own are merged, and only when
+    they do not overlap an existing word. Tokens hugging the page edge are
+    scanner noise rather than table cells.
+    """
+    if not primary or not extra:
+        return list(primary)
+    merged = list(primary)
+    for word in extra:
+        token = _clean_fill_token(word.text)
+        if (
+            not token
+            or word.confidence < 0.2
+            or not _FILL_TOKEN.fullmatch(token)
+        ):
+            continue
+        if token.upper() in {"Y", "N"}:
+            token = token.upper()
+        if page_width:
+            center_x = (word.bbox[0] + word.bbox[2]) / 2.0
+            if center_x < 0.015 * page_width or center_x > 0.985 * page_width:
+                continue
+        if any(_overlap_ratio(word.bbox, existing.bbox) >= 0.3 for existing in primary):
+            continue
+        merged.append(
+            OcrWord(
+                text=token,
+                bbox=word.bbox,
+                confidence=word.confidence,
+            )
+        )
+    return merged
 
 
 class TesseractEngine:
@@ -203,23 +445,65 @@ class TesseractEngine:
         image: np.ndarray,
         display_image: np.ndarray | None = None,
     ) -> PageOcr:
-        """Run Tesseract on a page image, retrying PSM 6 for sparse pages.
+        """Run Tesseract on a page image.
 
-        ``display_image`` is accepted for API compatibility with engines that
-        prefer the unobstructed page image; Tesseract uses the binary copy.
+        PSM 3 is good for ordinary documents. Dense tables and ledgers lose
+        most of their numeric columns under PSM 3, so numeric-heavy pages are
+        also read with PSM 11 and the stronger candidate wins. When a clean
+        display image is available, non-overlapping PSM 11 words from it are
+        merged in to recover codes that thresholding washed out. A short-cell
+        PSM 6 pass then fills isolated Y/N marks, quantities and dates that
+        PSM 11 skips.
+
+        ``display_image`` is the unobstructed page image supplied by the
+        ingestion pipeline; it has the same dimensions as ``image``.
         """
         self._ensure_ready()
         if image.ndim == 3:
             image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
         primary = self._run(image, psm=3)
-        if len(primary.words) >= 3 and len(primary.text) >= 12:
+        if len(primary.words) < 3 or len(primary.text) < 12:
+            sparse = self._run(image, psm=6)
+            primary_score = (len(primary.words), primary.confidence, len(primary.text))
+            sparse_score = (len(sparse.words), sparse.confidence, len(sparse.text))
+            primary = sparse if sparse_score > primary_score else primary
+
+        if not _should_try_columnar(primary):
             return primary
 
-        fallback = self._run(image, psm=6)
-        primary_score = (len(primary.words), primary.confidence, len(primary.text))
-        fallback_score = (len(fallback.words), fallback.confidence, len(fallback.text))
-        return fallback if fallback_score > primary_score else primary
+        columnar = self._run(image, psm=11)
+        if _columnar_score(columnar) <= _columnar_score(primary):
+            return primary
+
+        merged = list(columnar.words)
+        candidates: list[OcrWord] = []
+        display_gray = None
+        if display_image is not None:
+            display_gray = _to_gray(display_image)
+            extra = self._run(display_gray, psm=11)
+            candidates.extend(extra.words)
+            merged = _merge_extra_words(merged, extra.words)
+        fill = self._run(image, psm=6)
+        candidates.extend(fill.words)
+        merged = _merge_fill_words(merged, fill.words, float(image.shape[1]))
+        if display_gray is not None:
+            fill = self._run(display_gray, psm=6)
+            candidates.extend(fill.words)
+            merged = _merge_fill_words(merged, fill.words, float(image.shape[1]))
+        merged = _upgrade_anchor_words(merged, candidates)
+        if merged == columnar.words:
+            return columnar
+        confidence = (
+            sum(word.confidence for word in merged) / len(merged) if merged else 0.0
+        )
+        return PageOcr(
+            text=columnar.text,
+            words=merged,
+            confidence=confidence,
+            engine="tesseract",
+            psm=11,
+        )
 
 
 def _installed_ocria_model():

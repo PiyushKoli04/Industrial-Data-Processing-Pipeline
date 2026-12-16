@@ -115,7 +115,7 @@ def _clean_number_text(raw: Any) -> str:
     return text
 
 
-def coerce_value(value: Any, data_type: str) -> Any:
+def coerce_value(value: Any, data_type: str, dayfirst: bool = True) -> Any:
     """Return a normalized value for a column type or raise CoercionError."""
     if value is None:
         return None
@@ -173,7 +173,7 @@ def coerce_value(value: Any, data_type: str) -> Any:
                     int(iso_match.group(3)),
                 )
             else:
-                parsed = date_parser.parse(text, dayfirst=True).date()
+                parsed = date_parser.parse(text, dayfirst=dayfirst).date()
         except (ValueError, OverflowError) as exc:
             raise CoercionError(f"'{value}' is not a recognised date.") from exc
         if not 1900 <= parsed.year <= 2100:
@@ -181,6 +181,40 @@ def coerce_value(value: Any, data_type: str) -> Any:
         return parsed
 
     raise CoercionError(f"Unsupported column type '{data_type}'.")
+
+
+_DATE_TEXT = re.compile(
+    r"^(\d{1,2})\s*[/\-.\\]\s*(\d{1,2})(?:\s*[/\-.\\]\s*\d{2,4})?$"
+)
+
+
+def _infer_dayfirst(records: list[Any], column_key: str) -> bool:
+    """Choose date order from a column's values.
+
+    ``9/12`` alone is ambiguous. When every first component is a valid month
+    and a later second component is greater than 12, the column can only be
+    month-first (as in a US ledger running 9/12 through 9/19).
+    """
+    firsts: list[int] = []
+    seconds: list[int] = []
+    for record in records:
+        cell = record.cells.get(column_key)
+        if cell is None:
+            continue
+        raw = cell.value if cell.value is not None else cell.raw_value
+        if raw is None:
+            continue
+        match = _DATE_TEXT.match(str(raw).strip())
+        if match is None:
+            continue
+        firsts.append(int(match.group(1)))
+        seconds.append(int(match.group(2)))
+    if len(firsts) < 2:
+        return True
+    return not (
+        all(1 <= first <= 12 for first in firsts)
+        and any(second > 12 for second in seconds)
+    )
 
 
 def normalise_field_value(value: Any, data_type: str) -> Any:
@@ -209,6 +243,11 @@ def validate_result(
     for sheet in schema.sheets:
         columns = {column.key: column for column in sheet.columns}
         sheet_records = mapped_by_sheet.get(sheet.name, [])
+        dayfirst_by_column = {
+            column.key: _infer_dayfirst(sheet_records, column.key)
+            for column in sheet.columns
+            if column.type == "date"
+        }
 
         for record in sheet_records:
             cells: dict[str, Any] = {}
@@ -232,7 +271,11 @@ def validate_result(
                     error = None
                 else:
                     try:
-                        normalized = coerce_value(source_value, column.type)
+                        normalized = coerce_value(
+                            source_value,
+                            column.type,
+                            dayfirst=dayfirst_by_column.get(column.key, True),
+                        )
                         error = None
                     except CoercionError as exc:
                         normalized = None

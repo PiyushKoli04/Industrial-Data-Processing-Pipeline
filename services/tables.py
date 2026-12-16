@@ -39,6 +39,8 @@ HEADER_WORDS = {
     "number",
     "quantity",
     "qty",
+    "qt",
+    "q",
     "amount",
     "price",
     "rate",
@@ -58,6 +60,8 @@ HEADER_WORDS = {
     "unit",
     "units",
     "tax",
+    "vat",
+    "gst",
     "discount",
     "sr",
     "sno",
@@ -68,7 +72,46 @@ HEADER_WORDS = {
     "section",
     "percent",
     "percentage",
+    "vendor",
+    "supplier",
+    "category",
+    "subtotal",
+    "paid",
+    "balance",
+    "cost",
+    "stock",
 }
+CANONICAL_HEADERS = {
+    "date",
+    "item",
+    "description",
+    "vendor",
+    "category",
+    "quantity",
+    "qty",
+    "unit",
+    "subtotal",
+    "tax",
+    "total",
+    "paid",
+    "price",
+    "amount",
+    "rate",
+    "supplier",
+    "code",
+    "cost",
+    "discount",
+    "balance",
+    "marks",
+    "subject",
+    "name",
+    "medium",
+}
+SUMMARY_ANCHORS = {"grand", "total", "totals", "subtotal", "balance", "amount"}
+DATE_ANCHOR = re.compile(r"^\D{0,3}\d{1,2}\s*[/\\\-.]\s*\D{0,2}\d{1,2}")
+CODE_ANCHOR = re.compile(
+    r"^[A-Za-z0-9]{1,4}\s*[-\u2013\u2014]\s*[A-Za-z0-9]{2,4}$"
+)
 
 
 def _normalise_word(value: str) -> str:
@@ -183,10 +226,53 @@ def _raw_labels(
     return labels
 
 
+def _clean_header_token(text: str) -> str:
+    value = (
+        (text or "")
+        .replace("\ufffd", "")
+        .replace("\u2014", "-")
+        .replace("\u2013", "-")
+    )
+    value = re.sub(r"^[^A-Za-z0-9($#]+|[^A-Za-z0-9)$#%]+$", "", value)
+    value = re.sub(r"\s+", " ", value)
+    return value.strip()
+
+
+def _label_token_ok(text: str) -> bool:
+    cleaned = _clean_header_token(text)
+    return bool(re.search(r"[A-Za-z0-9]", cleaned)) or cleaned in {
+        "#",
+        "($)",
+        "$",
+        "%",
+    }
+
+
+def _is_header_keyword(text: str) -> bool:
+    token = _normalise_word(text)
+    if not token:
+        return False
+    if token in HEADER_WORDS:
+        return True
+    if len(token) >= 4:
+        stem = token[:4]
+        return any(
+            header.startswith(stem)
+            for header in CANONICAL_HEADERS
+            if len(header) >= 4
+        )
+    return False
+
+
 def _canonical_header(raw: str, index: int) -> str:
-    tokens = set(re.findall(r"[a-z]+", raw.lower()))
-    if not tokens:
+    text = " ".join((raw or "").split())
+    lowered = text.lower()
+    tokens = set(re.findall(r"[a-z]+", lowered))
+    compact = re.sub(r"[^a-z0-9]+", "", lowered)
+    if not tokens and "#" not in text and "$" not in text:
         return f"Column {index + 1}"
+
+    # Mark-sheet columns keep their existing canonical names.
     if "subject" in tokens and "code" in tokens:
         return "Subject Code"
     if "subject" in tokens:
@@ -201,13 +287,41 @@ def _canonical_header(raw: str, index: int) -> str:
         return "Marks in Words"
     if "obtained" in tokens or "grade" in tokens:
         return "Marks Obtained"
-    if "quantity" in tokens or "qty" in tokens:
+
+    has_yn = "y/n" in lowered or ("y" in tokens and "n" in tokens)
+    if has_yn:
+        return "Paid? (Y/N)"
+    if "paid" in tokens:
+        return "Paid?"
+    if "category" in tokens or any(
+        token.startswith("cate") for token in tokens
+    ):
+        return "Category"
+    if "vendor" in tokens or "supplier" in tokens:
+        return "Vendor"
+    if "description" in tokens or "particular" in tokens:
+        return "Description"
+    if "item" in tokens:
+        return "Item #" if "#" in text else "Item"
+    if "date" in tokens or "dated" in tokens:
+        return "Date"
+    if "quantity" in tokens:
         return "Quantity"
+    if any(token in {"qty", "qt", "q"} for token in tokens) or any(
+        token.startswith("qty") for token in tokens
+    ):
+        return "Qty"
+    if "unit" in tokens:
+        return "Unit ($)" if "$" in text else "Unit"
+    if "subtotal" in compact:
+        return "Subtotal"
+    if "tax" in tokens or "vat" in tokens or "gst" in tokens:
+        return "Tax"
     if "amount" in tokens:
         return "Amount"
-    if "item" in tokens or "description" in tokens or "particular" in tokens:
-        return "Item"
-    cleaned = " ".join(raw.split())
+    if "total" in tokens:
+        return "Total"
+    cleaned = re.sub(r"\s+", " ", text).strip()
     return cleaned[:60] if cleaned else f"Column {index + 1}"
 
 
@@ -238,7 +352,31 @@ def _split_code_column(
 def _cell_from_words(words: Sequence[Word]) -> TableCell:
     if not words:
         return TableCell(text="")
-    ordered = sorted(words, key=lambda word: (word.bbox[1], word.bbox[0]))
+    heights = sorted(max(1.0, word.bbox[3] - word.bbox[1]) for word in words)
+    median_height = heights[len(heights) // 2]
+    by_position = sorted(
+        words,
+        key=lambda word: (
+            (word.bbox[1] + word.bbox[3]) / 2.0,
+            word.bbox[0],
+        ),
+    )
+    lines: list[list[Word]] = []
+    line_center = 0.0
+    for word in by_position:
+        center = (word.bbox[1] + word.bbox[3]) / 2.0
+        if lines and abs(center - line_center) <= 0.5 * median_height:
+            lines[-1].append(word)
+            count = len(lines[-1])
+            line_center = (line_center * (count - 1) + center) / count
+        else:
+            lines.append([word])
+            line_center = center
+    ordered = [
+        word
+        for line in lines
+        for word in sorted(line, key=lambda word: word.bbox[0])
+    ]
     text = " ".join(word.text for word in ordered).strip()
     return TableCell(
         text=text,
@@ -532,6 +670,384 @@ def _looks_like_summary(line: TextLine) -> bool:
     return len(tokens) > 1 and tokens[0] == "grand" and tokens[1] == "total"
 
 
+def _header_band(
+    plausible: Sequence[Word], median_height: float
+) -> tuple[list[Word], float] | None:
+    """Locate the densest band of table-heading keywords."""
+    keyword_entries = [
+        (word, (word.bbox[1] + word.bbox[3]) / 2.0)
+        for word in plausible
+        if _is_header_keyword(word.text)
+    ]
+    if len(keyword_entries) < 3:
+        return None
+
+    best: tuple[tuple[int, int, float], list[tuple[Word, float]]] | None = None
+    for _word, center_y in keyword_entries:
+        near = [
+            entry
+            for entry in keyword_entries
+            if abs(entry[1] - center_y) <= 1.4 * median_height
+        ]
+        distinct = len({_normalise_word(entry[0].text) for entry in near})
+        score = (
+            distinct,
+            len(near),
+            -sum(abs(entry[1] - center_y) for entry in near) / len(near),
+        )
+        if best is None or score > best[0]:
+            best = (score, near)
+    if best is None or best[0][0] < 3:
+        return None
+
+    near_words = [entry[0] for entry in best[1]]
+    top = min(word.bbox[1] for word in near_words) - 0.35 * median_height
+    bottom = max(word.bbox[3] for word in near_words) + 0.45 * median_height
+    keyword_left = min(word.bbox[0] for word in near_words)
+    keyword_right = max(word.bbox[2] for word in near_words)
+    left_limit = keyword_left - 1.5 * median_height
+    right_limit = keyword_right + 6.0 * median_height
+
+    header_words = [
+        word
+        for word in plausible
+        if top <= (word.bbox[1] + word.bbox[3]) / 2.0 <= bottom
+        and left_limit <= (word.bbox[0] + word.bbox[2]) / 2.0 <= right_limit
+        and _label_token_ok(word.text)
+    ]
+    if not header_words:
+        return None
+    header_bottom = max(word.bbox[3] for word in header_words)
+    return header_words, header_bottom
+
+
+def _header_group_raw(words: Sequence[Word]) -> str:
+    parts = [
+        _clean_header_token(word.text)
+        for word in sorted(words, key=lambda item: (item.bbox[1], item.bbox[0]))
+    ]
+    return " ".join(part for part in parts if part)
+
+
+def _header_word_groups(
+    header_words: Sequence[Word], median_height: float
+) -> list[dict[str, object]]:
+    """Group header words that sit in the same visual column.
+
+    Grouping is horizontal (not by OCR line) so a two-line heading such as
+    ``Paid?`` over ``(Y/N)`` stays in one column.
+    """
+    ordered = sorted(header_words, key=lambda word: (word.bbox[0], word.bbox[1]))
+    gap_limit = max(4.0, 0.25 * median_height)
+    groups: list[dict[str, object]] = []
+    for word in ordered:
+        if groups and word.bbox[0] - float(groups[-1]["x1"]) <= gap_limit:
+            groups[-1]["words"].append(word)  # type: ignore[union-attr]
+            groups[-1]["x1"] = max(float(groups[-1]["x1"]), word.bbox[2])
+            groups[-1]["x0"] = min(float(groups[-1]["x0"]), word.bbox[0])
+        else:
+            groups.append(
+                {
+                    "x0": float(word.bbox[0]),
+                    "x1": float(word.bbox[2]),
+                    "words": [word],
+                }
+            )
+
+    # A currency marker or pipe fragment beside Unit belongs to that column.
+    merged: list[dict[str, object]] = []
+    for group in groups:
+        raw = _header_group_raw(group["words"])  # type: ignore[arg-type]
+        if merged and re.fullmatch(r"\(\$\)|\$", raw):
+            previous = merged[-1]
+            previous["words"].extend(group["words"])  # type: ignore[union-attr]
+            previous["x0"] = min(float(previous["x0"]), float(group["x0"]))
+            previous["x1"] = max(float(previous["x1"]), float(group["x1"]))
+            continue
+        merged.append(group)
+    return merged
+
+
+def _summary_top(
+    plausible: Sequence[Word], header_bottom: float, median_height: float
+) -> float | None:
+    candidates = [
+        word
+        for word in plausible
+        if word.bbox[1] > header_bottom + 0.8 * median_height
+        and _normalise_word(word.text) in SUMMARY_ANCHORS
+    ]
+    candidates.sort(key=lambda word: word.bbox[1])
+    groups: list[list[Word]] = []
+    for word in candidates:
+        if groups and word.bbox[1] - groups[-1][-1].bbox[1] <= 0.8 * median_height:
+            groups[-1].append(word)
+        else:
+            groups.append([word])
+    for group in groups:
+        if len(group) >= 2:
+            return min(word.bbox[1] for word in group)
+        for word in group:
+            token = _normalise_word(word.text)
+            if token in {"grand", "totals"} or ":" in word.text:
+                return min(item.bbox[1] for item in group)
+    return None
+
+
+def _row_index_for(word: Word, row_bounds: Sequence[float]) -> int | None:
+    overlaps = [
+        max(
+            0.0,
+            min(word.bbox[3], row_bounds[index + 1])
+            - max(word.bbox[1], row_bounds[index]),
+        )
+        for index in range(len(row_bounds) - 1)
+    ]
+    best = max(overlaps) if overlaps else 0.0
+    if best <= 0:
+        return None
+    for index, value in enumerate(overlaps):
+        if value >= best - 1e-6:
+            return index
+    return None
+
+
+def _header_anchored_table(
+    words: Sequence[Word],
+    page_number: int,
+    table_index: int,
+) -> Table | None:
+    """Detect unruled ledgers from their header and date/code row anchors."""
+    if len(words) < 8:
+        return None
+    heights = [max(1.0, word.bbox[3] - word.bbox[1]) for word in words]
+    median_height = median(heights)
+    if median_height <= 0:
+        return None
+    plausible = [
+        word
+        for word in words
+        if 2 < (word.bbox[3] - word.bbox[1]) <= 3.2 * median_height
+    ]
+    if len(plausible) < 8:
+        return None
+
+    band = _header_band(plausible, median_height)
+    if band is None:
+        return None
+    header_words, header_bottom = band
+    groups = _header_word_groups(header_words, median_height)
+    if len(groups) < 3:
+        return None
+
+    labels: list[str] = []
+    for index, group in enumerate(groups):
+        raw = _header_group_raw(group["words"])  # type: ignore[arg-type]
+        labels.append(_canonical_header(raw, index))
+
+    date_index = next(
+        (index for index, label in enumerate(labels) if label == "Date"), None
+    )
+    item_index = next(
+        (
+            index
+            for index, label in enumerate(labels)
+            if label in {"Item", "Item #"}
+        ),
+        None,
+    )
+    if date_index is None or item_index is None or item_index <= date_index:
+        return None
+
+    summary_top = _summary_top(plausible, header_bottom, median_height)
+    if summary_top is not None and summary_top <= header_bottom + median_height:
+        summary_top = None
+    if summary_top is not None:
+        data_bottom = summary_top
+    else:
+        data_bottom = max(
+            (
+                word.bbox[3]
+                for word in plausible
+                if word.bbox[1] > header_bottom
+            ),
+            default=header_bottom,
+        )
+    if data_bottom <= header_bottom + median_height:
+        return None
+
+    left = float(groups[0]["x0"]) - 2.0 * median_height
+    data_area = [
+        word
+        for word in plausible
+        if header_bottom
+        < (word.bbox[1] + word.bbox[3]) / 2.0
+        < data_bottom
+        and (word.bbox[0] + word.bbox[2]) / 2.0 >= left
+    ]
+    if len(data_area) < 4:
+        return None
+    data_right = max(
+        (word.bbox[2] for word in data_area),
+        default=float(groups[-1]["x1"]),
+    )
+    right = max(
+        float(groups[-1]["x1"]) + 2.5 * median_height,
+        data_right + 0.5 * median_height,
+    )
+
+    bounds: list[float] = [left]
+    for first, second in zip(groups, groups[1:]):
+        boundary = (float(first["x1"]) + float(second["x0"])) / 2.0
+        if boundary <= bounds[-1] + 1.0:
+            boundary = (
+                (float(first["x0"]) + float(first["x1"])) / 2.0
+                + (float(second["x0"]) + float(second["x1"])) / 2.0
+            ) / 2.0
+        bounds.append(max(boundary, bounds[-1] + 1.0))
+    bounds.append(max(right, bounds[-1] + median_height))
+
+    date_column = (bounds[date_index], bounds[date_index + 1])
+    item_column = (bounds[item_index], bounds[item_index + 1])
+    anchors: list[float] = []
+    for word in data_area:
+        center_x = (word.bbox[0] + word.bbox[2]) / 2.0
+        center_y = (word.bbox[1] + word.bbox[3]) / 2.0
+        token = word.text.strip().strip("|_[]{}() ")
+        if not token:
+            continue
+        if date_column[0] <= center_x < date_column[1] and DATE_ANCHOR.match(token):
+            anchors.append(center_y)
+        elif item_column[0] <= center_x < item_column[1] and CODE_ANCHOR.match(token):
+            anchors.append(center_y)
+    if len(anchors) < 2:
+        return None
+
+    anchors.sort()
+    clusters: list[list[float]] = []
+    for center_y in anchors:
+        if clusters and center_y - clusters[-1][-1] <= 0.6 * median_height:
+            clusters[-1].append(center_y)
+        else:
+            clusters.append([center_y])
+    centers = [sum(cluster) / len(cluster) for cluster in clusters]
+    if len(centers) < 2:
+        return None
+    diffs = [
+        second - first
+        for first, second in zip(centers, centers[1:])
+        if second - first > 0.5 * median_height
+    ]
+    spacing = median(diffs) if diffs else max(40.0, 2.5 * median_height)
+    if spacing < 0.8 * median_height:
+        return None
+
+    numeric_centers = sorted(
+        (word.bbox[1] + word.bbox[3]) / 2.0
+        for word in data_area
+        if any(ch.isdigit() for ch in word.text)
+    )
+    numeric_clusters: list[list[float]] = []
+    for center_y in numeric_centers:
+        if (
+            numeric_clusters
+            and center_y - numeric_clusters[-1][-1] <= 0.8 * median_height
+        ):
+            numeric_clusters[-1].append(center_y)
+        else:
+            numeric_clusters.append([center_y])
+    for cluster in numeric_clusters:
+        if len(cluster) < 2:
+            continue
+        cluster_center = sum(cluster) / len(cluster)
+        if any(abs(cluster_center - known) <= 0.45 * spacing for known in centers):
+            continue
+        centers.append(cluster_center)
+    centers.sort()
+    merged_centers: list[float] = []
+    for center_y in centers:
+        if merged_centers and center_y - merged_centers[-1] <= 0.45 * spacing:
+            merged_centers[-1] = (merged_centers[-1] + center_y) / 2.0
+        else:
+            merged_centers.append(center_y)
+    centers = merged_centers
+
+    def has_words_near(center_y: float, tolerance: float) -> bool:
+        return any(
+            abs((word.bbox[1] + word.bbox[3]) / 2.0 - center_y) <= tolerance
+            for word in data_area
+        )
+
+    filled: list[float] = [centers[0]]
+    for previous, current in zip(centers, centers[1:]):
+        gap = current - previous
+        if gap > 1.55 * spacing:
+            steps = int(round(gap / spacing)) - 1
+            for step in range(1, steps + 1):
+                expected = previous + gap * step / (steps + 1)
+                if has_words_near(expected, 0.5 * spacing):
+                    filled.append(expected)
+        filled.append(current)
+    if data_bottom - filled[-1] > 1.35 * spacing:
+        expected = filled[-1] + spacing
+        if has_words_near(expected, 0.5 * spacing):
+            filled.append(expected)
+    centers = filled
+    if len(centers) < 2:
+        return None
+
+    row_bounds: list[float] = [header_bottom]
+    for first, second in zip(centers, centers[1:]):
+        row_bounds.append((first + second) / 2.0)
+    row_bounds.append(data_bottom)
+
+    row_groups: list[list[list[Word]]] = []
+    assigned_words: list[Word] = []
+    for row_index in range(len(centers)):
+        cells: list[list[Word]] = [[] for _ in groups]
+        for word in data_area:
+            if _row_index_for(word, row_bounds) != row_index:
+                continue
+            center_x = (word.bbox[0] + word.bbox[2]) / 2.0
+            if center_x < bounds[0] or center_x > bounds[-1]:
+                continue
+            cleaned = _clean_header_token(word.text)
+            if not _label_token_ok(cleaned):
+                continue
+            column = 0
+            for index in range(len(groups)):
+                if bounds[index] <= center_x < bounds[index + 1]:
+                    column = index
+                    break
+            cells[column].append(word.model_copy(update={"text": cleaned}))
+            assigned_words.append(word)
+        if any(cells):
+            row_groups.append(cells)
+
+    data_rows: list[TableRow] = []
+    for cells in row_groups:
+        row_cells = [_cell_from_words(cell) for cell in cells]
+        if any(cell.text for cell in row_cells):
+            data_rows.append(TableRow(cells=row_cells))
+    if len(data_rows) < 2:
+        return None
+    if not any(
+        _looks_numeric(cell.text)
+        for row in data_rows
+        for cell in row.cells
+        if cell.text
+    ):
+        return None
+
+    table_words = list(header_words) + assigned_words
+    return Table(
+        table_id=f"t{table_index}",
+        bbox=union_bbox(word.bbox for word in table_words),
+        headers=labels,
+        rows=data_rows,
+    )
+
+
 def _fallback_table(
     words: Sequence[Word],
     page_number: int,
@@ -653,5 +1169,8 @@ def detect_tables(
             ruled = []
         if ruled:
             return ruled
+    anchored = _header_anchored_table(words, page_number, 1)
+    if anchored is not None:
+        return [anchored]
     fallback = _fallback_table(words, page_number, 1)
     return [fallback] if fallback is not None else []

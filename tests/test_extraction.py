@@ -130,6 +130,145 @@ def test_fallback_table_detection_skips_summary_lines():
     ]
 
 
+def test_inventory_title_does_not_match_invoice_pattern():
+    words = [
+        word("Inventory", 214, 324, 146),
+        word("&", 370, 324, 20),
+        word("Expense", 400, 324, 120),
+        word("Ledger", 530, 324, 100),
+    ]
+    fields = {field.key: field for field in extract_fields(words, 1)}
+    assert "invoice_no" not in fields
+
+
+def test_ledger_header_row_is_not_read_as_fields():
+    words = [
+        word("Date", 195, 548, 74, height=40),
+        word("Item #", 306, 548, 100, height=40),
+        word("Description", 452, 548, 167, height=40),
+        word("Vendor", 695, 548, 121, height=40),
+        word("Category", 844, 548, 145, height=40),
+        word("Qty", 1016, 548, 57, height=40),
+        word("Unit", 1105, 548, 60, height=40),
+        word("($)", 1170, 548, 34, height=40),
+        word("Subtotal", 1237, 548, 128, height=40),
+        word("Tax", 1387, 548, 56, height=40),
+        word("Paid?", 1508, 548, 60, height=40),
+        word("(Y/N)", 1575, 548, 55, height=40),
+    ]
+    fields = {field.key: field for field in extract_fields(words, 1)}
+    assert "invoice_no" not in fields
+    assert "invoice_date" not in fields
+    assert "total" not in fields
+
+
+def test_unparsed_date_and_amount_values_are_dropped():
+    words = [
+        word("Date", 40, 40, 40),
+        word("Item", 90, 40, 40),
+        word("Description", 140, 40, 100),
+        word("Total", 40, 80, 50),
+        word("Subtotal", 100, 80, 70),
+    ]
+    fields = {field.key: field for field in extract_fields(words, 1)}
+    assert "invoice_date" not in fields
+    assert "total" not in fields
+
+
+LEDGER_HEADERS = [
+    "Date",
+    "Item #",
+    "Description",
+    "Vendor",
+    "Category",
+    "Qty",
+    "Unit ($)",
+    "Subtotal",
+    "Tax",
+    "Paid? (Y/N)",
+]
+LEDGER_ROWS = [
+    ("9/12", "E-204", "Galvanized bolts 3/8 x 4", "Home Depot", "Hardware", "120", "0.85", "102.00", "8.16", "Y"),
+    ("9/12", "T-011", "Ratchet strap set (4pc)", "Grainger", "Tools", "3", "24.50", "73.50", "5.88", "Y"),
+    ("9/13", "S-102", "Safety vests (Class 2 orange)", "Uline", "PPE", "15", "11.20", "168.00", "13.44", "Y"),
+    ("9/13", "S-105", "Hard hats yellow", "Uline", "PPE", "8", "16.50", "132.00", "10.56", "Y"),
+    ("9/14", "M-08", "Plywood sheets 3/4 CDX", "Lumber Co.", "Materials", "24", "45.00", "1,080.00", "86.40", "Y"),
+    ("9/15", "L-01", "Subcontractor labor prep", "JR Masonry", "Labor", "2", "380.00", "760.00", "0.00", "N"),
+    ("9/15", "M-14", "Concrete mix 80lb bags", "Lumber Co.", "Materials", "50", "6.25", "312.50", "25.00", "Y"),
+    ("9/16", "F-02", "Fuel for gen (15 gal diesel)", "Shell #44", "Fuel", "1", "68.40", "68.40", "5.47", "Y"),
+    ("9/16", "E-401", "Extension cords 50ft outdoor", "Home Depot", "Electrical", "6", "29.99", "179.94", "14.39", "Y"),
+    ("9/17", "M-32", "Rebar #4 (20ft sticks)", "Steel Direct", "Materials", "18", "14.80", "266.40", "21.31", "Y"),
+    ("9/17", "C-01", "Drill bit set (cobalt 29pc)", "Grainger", "Tools", "1", "89.00", "89.00", "7.12", "N"),
+    ("9/18", "T-09", "Dumpster rental 10yd 1 wk", "Waste Mgmt", "Rental", "1", "420.00", "420.00", "33.60", "Y"),
+    ("9/19", "M-44", "PVC piping 2in schedule 40", "Plumb Depot", "Materials", "12", "11.50", "138.00", "11.04", "Y"),
+    ("9/19", "M-46", "PVC couplers elbow fittings", "Plumb Depot", "Materials", "25", "2.10", "52.50", "4.20", "Y"),
+    ("9/19", "T-02", "Wrong order / cancelled", "", "", "", "", "", "", ""),
+]
+
+
+def ledger_words() -> list[Word]:
+    words = [
+        word("Date", 195, 548, 74, height=40),
+        word("Item #", 306, 548, 100, height=40),
+        word("Description", 452, 548, 167, height=40),
+        word("Vendor", 695, 548, 121, height=40),
+        word("Category", 844, 548, 145, height=40),
+        word("Qty", 1016, 548, 57, height=40),
+        word("Unit", 1105, 548, 60, height=40),
+        word("($)", 1170, 548, 34, height=40),
+        word("Subtotal", 1237, 548, 128, height=40),
+        word("Tax", 1387, 548, 56, height=40),
+        word("Paid?", 1508, 548, 60, height=40),
+        word("(Y/N)", 1575, 548, 55, height=40),
+    ]
+    columns = [
+        (195, 74),
+        (306, 100),
+        (426, 220),
+        (690, 120),
+        (844, 140),
+        (1016, 50),
+        (1105, 100),
+        (1237, 120),
+        (1387, 90),
+        (1508, 80),
+    ]
+    for index, row in enumerate(LEDGER_ROWS):
+        y = 630 + index * 82
+        for column, (value, (x, width)) in enumerate(zip(row, columns)):
+            if not value:
+                continue
+            if index == 0 and column == 2:
+                words.extend(
+                    [
+                        word("Galvanized", 426, y, 100, height=30),
+                        word("bolts", 534, y, 54, height=30),
+                        word("3/8", 426, y + 28, 34, height=30),
+                        word("x", 468, y + 28, 12, height=30),
+                        word("4", 488, y + 28, 12, height=30),
+                    ]
+                )
+                continue
+            words.append(word(value, x, y, width, height=30))
+    words.append(word("GRAND", 690, 1845, 70, height=40))
+    words.append(word("TOTAL:", 770, 1845, 90, height=40))
+    return words
+
+
+def test_header_anchored_ledger_reads_all_columns_and_rows():
+    tables = detect_tables(None, ledger_words(), 1)
+    assert len(tables) == 1
+    table = tables[0]
+    assert table.headers == LEDGER_HEADERS
+    cells = [[cell.text for cell in row.cells] for row in table.rows]
+    assert len(cells) == 15
+    assert cells[0][:3] == ["9/12", "E-204", "Galvanized bolts 3/8 x 4"]
+    assert cells[1][:2] == ["9/12", "T-011"]
+    assert cells[11][0] == "9/18"
+    assert cells[14][:3] == ["9/19", "T-02", "Wrong order / cancelled"]
+    assert all("GRAND" not in cell for row in cells for cell in row)
+
+
 def test_fallback_table_finds_header_above_subject_rows():
     words = [
         # A two-line, multi-word mark-sheet header, skipped by the run scanner.

@@ -73,6 +73,10 @@ def group_lines(words: Sequence[Word], tolerance: float = 0.55) -> list[TextLine
     its centre is within ``tolerance`` times the line height of the running
     centre. This is intentionally permissive so OCR boxes with slightly
     different heights still form one readable line.
+
+    Very tall boxes (scanner edges, spiral-binding shadows, stamps) are capped
+    when measuring tolerance. Otherwise one oversized word can chain several
+    real text lines into a single line.
     """
     if not words:
         return []
@@ -84,6 +88,9 @@ def group_lines(words: Sequence[Word], tolerance: float = 0.55) -> list[TextLine
             word.bbox[0],
         ),
     )
+    heights = sorted(max(1.0, word.bbox[3] - word.bbox[1]) for word in words)
+    median_height = heights[len(heights) // 2]
+    height_cap = max(1.0, 2.0 * median_height)
 
     lines: list[list[Word]] = []
     current: list[Word] = []
@@ -92,7 +99,7 @@ def group_lines(words: Sequence[Word], tolerance: float = 0.55) -> list[TextLine
 
     for word in ordered:
         center_y = (word.bbox[1] + word.bbox[3]) / 2.0
-        height = max(1.0, word.bbox[3] - word.bbox[1])
+        height = min(max(1.0, word.bbox[3] - word.bbox[1]), height_cap)
         if current:
             distance = abs(center_y - current_center)
             allowed = max(current_height, height) * tolerance

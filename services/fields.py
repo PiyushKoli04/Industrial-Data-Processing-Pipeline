@@ -229,7 +229,7 @@ FIELD_RULES: tuple[FieldRule, ...] = (
 )
 
 INVOICE_PATTERN = re.compile(
-    r"\b(?:INV|INVOICE|BILL|RECEIPT)[\s#.:-]*([A-Z0-9][A-Z0-9/_-]{1,})\b",
+    r"\b(?:INVOICE|INV|BILL|RECEIPT)(?![A-Za-z0-9])[\s#.:-]*([A-Z0-9][A-Z0-9/_-]{1,})\b",
     re.IGNORECASE,
 )
 TOTAL_PATTERN = re.compile(
@@ -266,6 +266,72 @@ def _line_tokens(line: TextLine) -> list[str]:
     return [_normalise_token(word.text) for word in line.words]
 
 
+_HEADER_WORDS = {
+    "amount",
+    "balance",
+    "bill",
+    "category",
+    "code",
+    "date",
+    "dated",
+    "description",
+    "discount",
+    "item",
+    "items",
+    "marks",
+    "max",
+    "medium",
+    "name",
+    "no",
+    "number",
+    "obtained",
+    "paid",
+    "particular",
+    "particulars",
+    "price",
+    "qty",
+    "quantity",
+    "rate",
+    "receipt",
+    "sno",
+    "sr",
+    "subject",
+    "subtotal",
+    "tax",
+    "total",
+    "unit",
+    "units",
+    "vendor",
+}
+_HEADER_STEMS = (
+    "description",
+    "category",
+    "quantity",
+    "subtotal",
+    "vendor",
+    "invoice",
+)
+
+
+def _is_header_token(token: str) -> bool:
+    if not token:
+        return False
+    if token in _HEADER_WORDS:
+        return True
+    return len(token) >= 4 and any(stem.startswith(token) for stem in _HEADER_STEMS)
+
+
+def _looks_like_header_line(line: TextLine) -> bool:
+    """Reject table header rows so their labels are not read as field values."""
+    tokens = [token for token in _line_tokens(line) if token]
+    if not tokens:
+        return False
+    keyword_tokens = sum(1 for token in tokens if _is_header_token(token))
+    if line.text.count("|") >= 2 and keyword_tokens >= 2:
+        return True
+    return keyword_tokens >= 4 and keyword_tokens >= 0.6 * len(tokens)
+
+
 def _match_label(line: TextLine) -> tuple[FieldRule, int, int] | None:
     tokens = _line_tokens(line)
     best: tuple[int, int, FieldRule, int, int] | None = None
@@ -273,13 +339,13 @@ def _match_label(line: TextLine) -> tuple[FieldRule, int, int] | None:
         length = len(alias)
         if length == 0 or length > len(tokens):
             continue
-        for start in range(0, len(tokens) - length + 1):
-            if tuple(tokens[start : start + length]) != alias:
-                continue
-            candidate = (length, -FIELD_RULES.index(rule), rule, start, start + length)
-            if best is None or candidate[:2] > best[:2]:
-                best = candidate
-            break
+        # A field label must start the line. Aliases appearing in the middle
+        # are usually column headings or ordinary prose.
+        if tuple(tokens[:length]) != alias:
+            continue
+        candidate = (length, -FIELD_RULES.index(rule), rule, 0, length)
+        if best is None or candidate[:2] > best[:2]:
+            best = candidate
     if best is None:
         return None
     return best[2], best[3], best[4]
@@ -314,7 +380,7 @@ def _value_below(line_index: int, lines: Sequence[TextLine]) -> TextLine | None:
         gap = candidate.bbox[1] - label_box[3]
         if gap > max(label_height * 2.4, 90):
             break
-        if _starts_with_label(candidate):
+        if _starts_with_label(candidate) or _looks_like_header_line(candidate):
             continue
         horizontal_overlap = min(label_box[2], candidate.bbox[2]) - max(
             label_box[0], candidate.bbox[0]
@@ -335,13 +401,24 @@ def _make_field(
     if not value_words:
         return None
     raw_value = _words_bbox_text(value_words)
-    if not raw_value:
+    if not raw_value or "|" in raw_value:
+        return None
+    value_tokens = [
+        token
+        for token in (_normalise_token(part) for part in raw_value.split())
+        if token
+    ]
+    if value_tokens and all(_is_header_token(token) for token in value_tokens):
         return None
 
     flags: list[str] = []
     try:
         value = normalise_field_value(raw_value, rule.data_type)
     except CoercionError:
+        # Typed fields (dates, numbers) must parse. Keeping the raw text would
+        # export table headings or stray words as if they were real values.
+        if rule.data_type in {"date", "decimal", "integer", "boolean"}:
+            return None
         value = raw_value
         flags.append("unparsed")
 
@@ -370,29 +447,33 @@ def _pattern_fields(
     threshold: float,
 ) -> None:
     for line in lines:
+        if _looks_like_header_line(line):
+            continue
         text = line.text
 
         if "invoice_no" not in existing:
-            match = INVOICE_PATTERN.search(text)
-            if match is not None:
+            for match in INVOICE_PATTERN.finditer(text):
                 captured = match.group(1).strip(" .,:;-")
-                if captured and captured.upper() not in {"NO", "NUMBER", "DATE", "TOTAL"}:
-                    words = line.words
-                    value_word = next(
-                        (word for word in words if captured and captured in word.text),
-                        words[-1] if words else None,
-                    )
-                    if value_word is not None:
-                        field = _make_field(
-                            next(rule for rule in FIELD_RULES if rule.key == "invoice_no"),
-                            words,
-                            [value_word],
-                            page_number,
-                            threshold,
-                            False,
-                        )
-                        if field is not None:
-                            existing[field.key] = field
+                if not captured or captured.upper() in {"NO", "NUMBER", "DATE", "TOTAL"}:
+                    continue
+                words = line.words
+                value_word = next(
+                    (word for word in words if captured and captured in word.text),
+                    words[-1] if words else None,
+                )
+                if value_word is None:
+                    continue
+                field = _make_field(
+                    next(rule for rule in FIELD_RULES if rule.key == "invoice_no"),
+                    words,
+                    [value_word],
+                    page_number,
+                    threshold,
+                    False,
+                )
+                if field is not None:
+                    existing[field.key] = field
+                    break
 
         if "total" not in existing:
             match = TOTAL_PATTERN.search(text)
@@ -473,6 +554,8 @@ def extract_fields(
 
     fields: dict[str, FieldValue] = {}
     for index, line in enumerate(lines):
+        if _looks_like_header_line(line):
+            continue
         match = _match_label(line)
         if match is None:
             continue
