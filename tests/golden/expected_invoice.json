@@ -1,0 +1,47 @@
+{
+  "sheet": "Invoices",
+  "headers": [
+    "Source File",
+    "Source Page",
+    "Invoice Number",
+    "Invoice Date",
+    "Total",
+    "Customer",
+    "Note",
+    "Blank"
+  ],
+  "rows": [
+    {
+      "values": [
+        "invoice_0042.pdf",
+        1,
+        "0042",
+        "2026-04-12",
+        1240.5,
+        "Acme Traders",
+        "Imported",
+        null
+      ],
+      "types": [
+        "str",
+        "int",
+        "str",
+        "str",
+        "float",
+        "str",
+        "str",
+        "NoneType"
+      ],
+      "number_formats": [
+        "@",
+        "#,##0",
+        "@",
+        "yyyy-mm-dd",
+        "#,##0.00",
+        "@",
+        "@",
+        "@"
+      ]
+    }
+  ]
+}

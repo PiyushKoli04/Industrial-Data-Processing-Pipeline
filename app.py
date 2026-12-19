@@ -29,6 +29,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         DATA_DIR=str(settings.data_dir),
         MAX_UPLOAD_MB=settings.max_upload_mb,
         RETENTION_HOURS=settings.retention_hours,
+        CLEANUP_INTERVAL_MINUTES=settings.cleanup_interval_minutes,
         OCR_BACKEND=settings.ocr_backend,
         OCR_FAST_CONFIDENCE=settings.ocr_fast_confidence,
         OCR_DPI=settings.ocr_dpi,
@@ -83,6 +84,13 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     site_password = str(app.config.get("SITE_PASSWORD") or "").strip()
 
+    if os.environ.get("RENDER") and not site_password:
+        # Fail closed instead of exposing document uploads on a public host.
+        raise RuntimeError(
+            "SITE_PASSWORD must be set before deploying on Render. Add it in "
+            "the Render dashboard and redeploy."
+        )
+
     if site_password:
 
         @app.before_request
@@ -103,11 +111,6 @@ def create_app(test_config: dict | None = None) -> Flask:
                 401,
                 {"WWW-Authenticate": 'Basic realm="DocuSheet", charset="UTF-8"'},
             )
-
-    elif os.environ.get("RENDER"):
-        app.logger.warning(
-            "SITE_PASSWORD is not set. This deployment is publicly accessible."
-        )
 
     @app.before_request
     def csrf_protect():
@@ -240,9 +243,14 @@ def create_app(test_config: dict | None = None) -> Flask:
 
 
 if __name__ == "__main__":
+    from services.cleanup import start_cleanup_worker, sweep_expired
     from services.runner import recover_jobs
 
     app = create_app()
+    # Enforce retention before requeueing interrupted jobs so an old job cannot
+    # be resurrected after its files were meant to be removed.
+    sweep_expired(app)
+    start_cleanup_worker(app)
     # Only the server process may pick up and run interrupted jobs. Scripts that
     # call create_app (setup checks, fixtures, tests) must never start a worker.
     recover_jobs(app)

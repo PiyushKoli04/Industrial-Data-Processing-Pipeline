@@ -1,6 +1,14 @@
 from __future__ import annotations
 
-from db import get_day_counts, get_job, get_stats, list_jobs
+from db import (
+    _migrate_jobs,
+    connect_db,
+    create_job,
+    get_day_counts,
+    get_job,
+    get_stats,
+    list_jobs,
+)
 
 
 def test_list_all_jobs(app):
@@ -61,3 +69,40 @@ def test_stats(app):
         assert stats["status_counts"]["failed"] == 1
         assert stats["templates"] == 0
         assert 0.8 < stats["avg_confidence"] < 0.9
+
+
+def test_migration_adds_stored_name_to_an_older_jobs_table(tmp_path):
+    connection = connect_db(tmp_path)
+    try:
+        connection.execute(
+            "CREATE TABLE jobs (id TEXT PRIMARY KEY, file_name TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO jobs (id, file_name) VALUES (?, ?)",
+            ("legacy-job", "legacy.pdf"),
+        )
+        _migrate_jobs(connection)
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(jobs)").fetchall()
+        }
+        assert "stored_name" in columns
+        row = connection.execute(
+            "SELECT stored_name FROM jobs WHERE id = ?", ("legacy-job",)
+        ).fetchone()
+        assert row["stored_name"] is None
+    finally:
+        connection.close()
+
+
+def test_create_job_defaults_stored_name_to_the_display_name(app):
+    with app.app_context():
+        job = create_job("5" * 32, "invoice.pdf", "pdf")
+        assert job["stored_name"] == "invoice.pdf"
+        stored = create_job(
+            "4" * 32,
+            "invoice.pdf",
+            "pdf",
+            stored_name="source.pdf",
+        )
+        assert stored["stored_name"] == "source.pdf"

@@ -16,8 +16,8 @@ services:
         value: offline
       - key: SECRET_KEY
         generateValue: true
-      # You choose this when creating the Blueprint. Username is "docu".
-      # Leave it blank and the site is public with no login.
+      # Required. You choose this when creating the Blueprint. Username is
+      # "docu". The app refuses to start on Render without it.
       - key: SITE_PASSWORD
         sync: false
       - key: DATA_DIR
@@ -52,6 +52,8 @@ services:
         value: "200"
       - key: RETENTION_HOURS
         value: "24"
+      - key: CLEANUP_INTERVAL_MINUTES
+        value: "60"
       - key: WEB_THREADS
         value: "4"
     # Persistent disk: requires a paid instance type. Uncomment the disk below

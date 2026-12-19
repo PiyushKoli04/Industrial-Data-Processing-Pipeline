@@ -72,6 +72,18 @@ def sanitize_filename(file_name: str) -> str:
     return cleaned
 
 
+def generated_upload_name(extension: str) -> str:
+    """Return the on-disk name used inside a per-job upload directory.
+
+    The original file name is kept only in the ``jobs.file_name`` metadata
+    column, so no user-supplied text reaches the filesystem path.
+    """
+    cleaned = str(extension or "").strip().lower().lstrip(".")
+    if cleaned not in ALLOWED_EXTENSIONS:
+        raise InvalidUploadError("unsupported file type")
+    return f"source.{cleaned}"
+
+
 def validate_upload_metadata(
     file_name: str,
     size_bytes: int,

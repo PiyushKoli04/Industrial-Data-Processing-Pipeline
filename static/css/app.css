@@ -664,6 +664,17 @@ ol {
   margin-left: auto;
 }
 
+.error-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.error-panel__actions .btn {
+  margin-left: 0;
+}
+
 .error-panel--compact {
   margin-top: 16px;
 }

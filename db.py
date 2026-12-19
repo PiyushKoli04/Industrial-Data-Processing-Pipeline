@@ -13,6 +13,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
     file_name TEXT NOT NULL,
+    stored_name TEXT,
     file_ext TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued', 'processing', 'review', 'exported', 'failed', 'expired')),
@@ -72,6 +73,7 @@ def init_db() -> None:
 
 
 _JOB_COLUMN_MIGRATIONS = {
+    "stored_name": "TEXT",
     "processing_mode": "TEXT NOT NULL DEFAULT 'offline'",
     "fallback_available": "INTEGER NOT NULL DEFAULT 0",
     "consent_at": "TEXT",
@@ -79,7 +81,7 @@ _JOB_COLUMN_MIGRATIONS = {
 
 
 def _migrate_jobs(db: sqlite3.Connection) -> None:
-    """Add Phase 5 columns to databases created by earlier phases."""
+    """Add columns introduced by later phases to an existing database."""
     columns = {
         row["name"]
         for row in db.execute("PRAGMA table_info(jobs)").fetchall()
@@ -109,6 +111,7 @@ def create_job(
     file_name: str,
     file_ext: str,
     *,
+    stored_name: str | None = None,
     processing_mode: str = "offline",
     consent_at: str | None = None,
 ) -> dict[str, Any]:
@@ -117,11 +120,20 @@ def create_job(
     db.execute(
         """
         INSERT INTO jobs (
-            id, file_name, file_ext, status, progress, pages,
+            id, file_name, stored_name, file_ext, status, progress, pages,
             created_at, updated_at, is_sample, processing_mode, consent_at
-        ) VALUES (?, ?, ?, 'queued', 0, 0, ?, ?, 0, ?, ?)
+        ) VALUES (?, ?, ?, ?, 'queued', 0, 0, ?, ?, 0, ?, ?)
         """,
-        (job_id, file_name, file_ext, now, now, processing_mode, consent_at),
+        (
+            job_id,
+            file_name,
+            stored_name or file_name,
+            file_ext,
+            now,
+            now,
+            processing_mode,
+            consent_at,
+        ),
     )
     db.commit()
     job = get_job(job_id)

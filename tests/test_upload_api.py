@@ -3,8 +3,8 @@ from __future__ import annotations
 import io
 
 import pytest
-from PIL import Image
 
+from db import get_job
 from services.ocr import TesseractEngine, find_tesseract
 from tests.helpers import csrf_token, image_bytes, pdf_bytes
 
@@ -87,11 +87,46 @@ def test_upload_rejects_corrupt_pdf(client):
     assert response.get_json()["errors"]
 
 
+def test_upload_stores_a_generated_name_not_the_original(client, app):
+    response = upload(client, "../My Invoice.pdf", pdf_bytes())
+    assert response.status_code == 201
+    job = response.get_json()["jobs"][0]
+
+    assert job["file_name"] == "My_Invoice.pdf"
+    upload_dir = app.config["PATHS"]["uploads"] / job["id"]
+    assert [path.name for path in upload_dir.iterdir()] == ["source.pdf"]
+    with app.app_context():
+        stored = get_job(job["id"])
+    assert stored is not None
+    assert stored["stored_name"] == "source.pdf"
+
+
 def test_rejected_upload_leaves_no_stored_file(client, app):
     response = upload(client, "broken.pdf", b"%PDF-1.4\nnot a real pdf")
     assert response.status_code == 400
     uploads = app.config["PATHS"]["uploads"]
     assert [path for path in uploads.iterdir()] == []
+
+
+def test_multi_document_upload_creates_one_job_per_file(client):
+    token = csrf_token(client)
+    response = client.post(
+        "/api/documents",
+        data={
+            "files": [
+                (io.BytesIO(pdf_bytes()), "first.pdf"),
+                (io.BytesIO(pdf_bytes(pages=2)), "second.pdf"),
+            ]
+        },
+        headers={"X-CSRF-Token": token},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 201
+    payload = response.get_json()
+    assert payload["count"] == 2
+    assert len({job["id"] for job in payload["jobs"]}) == 2
+    assert [job["pages"] for job in payload["jobs"]] == [1, 2]
 
 
 def test_upload_accepts_good_files_and_reports_bad_ones(client):

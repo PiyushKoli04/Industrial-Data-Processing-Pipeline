@@ -326,3 +326,52 @@ def test_template_pages_render_saved_templates(client, app):
     html = page.get_data(as_text=True)
     assert "Reusable invoice" in html
     assert "Load template" in html or "New template" in html
+
+
+def test_saved_template_reproduces_columns_on_a_second_document(client, app):
+    first = make_result()
+    seed_result(app, first)
+    token = csrf_token(client)
+    schema = custom_schema()
+
+    created = client.post(
+        "/api/templates",
+        json={
+            "name": "Reusable invoice",
+            "schema": schema.model_dump(mode="json"),
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert created.status_code == 201
+    template = created.get_json()
+
+    second = make_result(job_id="b" * 32, file_name="second_invoice.pdf")
+    seed_result(app, second)
+    detail = client.get(f"/api/templates/{template['id']}").get_json()
+    approved = client.post(
+        f"/api/jobs/{second.job_id}/schema",
+        json={"schema": detail["schema"]},
+        headers={"X-CSRF-Token": token},
+    )
+    assert approved.status_code == 200
+
+    export = client.get(f"/api/jobs/{second.job_id}/export.xlsx")
+    assert export.status_code == 200
+    workbook = load_workbook(io.BytesIO(export.data))
+    try:
+        sheet = workbook["Invoices"]
+        assert [cell.value for cell in sheet[1]] == [
+            "Source File",
+            "Source Page",
+            "Invoice Number",
+            "Invoice Date",
+            "Total",
+            "Customer",
+            "Note",
+            "Blank",
+        ]
+        assert sheet["A2"].value == "second_invoice.pdf"
+        assert sheet["C2"].value == "0042"
+        assert sheet["E2"].value == 1240.5
+    finally:
+        workbook.close()

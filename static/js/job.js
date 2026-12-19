@@ -116,6 +116,50 @@
     });
   }
 
+  const retryButton = root.querySelector("[data-retry-job]");
+  if (retryButton) {
+    retryButton.addEventListener("click", async () => {
+      const jobIdValue = retryButton.getAttribute("data-retry-job") || jobId;
+      if (!jobIdValue) return;
+      const confirmed = window.confirm(
+        "Retry this document? The stored upload will be processed again."
+      );
+      if (!confirmed) return;
+
+      retryButton.disabled = true;
+      const originalLabel = retryButton.innerHTML;
+      retryButton.innerHTML =
+        '<svg class="icon icon--spin" aria-hidden="true"><use href="#i-loader"></use></svg>Starting…';
+      try {
+        const response = await window.DocuSheet.apiFetch(
+          `/api/jobs/${encodeURIComponent(jobIdValue)}/retry`,
+          {
+            method: "POST",
+            headers: { Accept: "application/json" }
+          }
+        );
+        if (!response.ok) {
+          let data = {};
+          try {
+            data = await response.json();
+          } catch (error) {
+            data = {};
+          }
+          throw new Error(data.error || "The retry could not start.");
+        }
+        window.DocuSheet?.showToast("Retry started.");
+        window.location.reload();
+      } catch (error) {
+        window.DocuSheet?.showToast(
+          error.message || "The retry could not start.",
+          "error"
+        );
+        retryButton.disabled = false;
+        retryButton.innerHTML = originalLabel;
+      }
+    });
+  }
+
   const pageButtons = Array.from(document.querySelectorAll("[data-page-select]"));
   const pagePanels = Array.from(document.querySelectorAll("[data-page-panel]"));
   const textButtons = Array.from(document.querySelectorAll("[data-text-select]"));

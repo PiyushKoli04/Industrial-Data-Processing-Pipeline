@@ -13,9 +13,12 @@ import os
 from waitress import serve
 
 from app import create_app
+from services.cleanup import start_cleanup_worker, sweep_expired
 from services.runner import recover_jobs
 
 app = create_app()
+sweep_expired(app)
+start_cleanup_worker(app)
 recover_jobs(app)
 
 

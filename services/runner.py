@@ -141,7 +141,7 @@ def _process_offline(
 
     try:
         engine = get_engine(app.config)
-    except Exception as exc:  # noqa: BLE001 - surfaced through the adapter path
+    except Exception as exc:  # the error is surfaced through the adapter path
         raise AdapterError(
             f"OCR could not be configured: {exc}"
         ) from exc
@@ -227,7 +227,12 @@ def process_job(app: Flask, job_id: str) -> None:
         )
 
         upload_dir = safe_job_dir(paths["uploads"], job_id)
-        source_path = safe_join(upload_dir, job["file_name"])
+        # Jobs created before the stored_name migration fall back to the
+        # sanitized original name.
+        source_path = safe_join(
+            upload_dir,
+            str(job.get("stored_name") or job["file_name"]),
+        )
         if not source_path.is_file():
             raise AdapterError("The stored upload is missing. Upload the file again.")
 
