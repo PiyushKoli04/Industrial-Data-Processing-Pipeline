@@ -405,7 +405,7 @@ class LiteParseEngine:
         height, width = rgb.shape[:2]
         with tempfile.TemporaryDirectory(prefix="docu-ocr-") as folder:
             path = Path(folder) / "page.png"
-            Image.fromarray(rgb).save(path, format="PNG")
+            Image.fromarray(rgb).save(path, format="PNG", compress_level=1)
             try:
                 parsed = self._parser.parse(path)
             except Exception as exc:

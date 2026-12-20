@@ -429,4 +429,8 @@ def save_page_png(image: np.ndarray, path: Path, max_width: int | None = None) -
             (max_width, max(1, int(pillow.height * ratio))),
             Image.Resampling.LANCZOS,
         )
-    pillow.save(path, format="PNG", optimize=True)
+    # Rendering previews must stay cheap on Render's 0.1 CPU. Pillow's
+    # ``optimize=True`` asks zlib for maximum compression and can spend many
+    # seconds on a single full-page image; a low compression level is several
+    # times faster for almost the same file size.
+    pillow.save(path, format="PNG", compress_level=3)
