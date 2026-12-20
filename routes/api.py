@@ -528,6 +528,7 @@ def _validation_payload(
         "schema": schema.model_dump(mode="json") if schema is not None else None,
         "schema_status": schema_status,
         "suggestion": suggestion,
+        "suggested_preview": None,
         "available_fields": available_fields,
         "available_tables": available_tables,
         "records": [],
@@ -540,6 +541,24 @@ def _validation_payload(
         },
     }
     if schema is None:
+        if suggestion is not None and suggestion.get("schema"):
+            try:
+                suggested_schema = OutputSchema.model_validate(suggestion["schema"])
+            except ValidationError:
+                suggested_schema = None
+            if suggested_schema is not None:
+                preview = validate_result(
+                    result,
+                    suggested_schema,
+                    low_confidence_threshold=float(
+                        current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+                    ),
+                )
+                payload["suggested_preview"] = {
+                    "records": preview.records,
+                    "issues": preview.issues,
+                    "summary": preview.summary(),
+                }
         return payload
 
     report = validate_result(

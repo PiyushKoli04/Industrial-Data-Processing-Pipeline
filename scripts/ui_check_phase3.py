@@ -77,11 +77,14 @@ def run_check(app_errors: list[str]) -> None:
 
         page.click("text=Review & export")
         page.wait_for_url("**/review", timeout=30_000)
-        expect(page.locator(".schema-sheet").first).to_be_visible(timeout=30_000)
+        expect(page.locator("[data-preview]")).to_contain_text(
+            "Extracted data", timeout=30_000
+        )
         expect(page.locator("[data-review-page] .detail-header__badges")).to_contain_text(
             "Invoice"
         )
         expect(page.locator(".classification-hint")).to_have_count(0)
+        expect(page.locator("[data-advanced-panel]")).to_be_hidden()
         no_horizontal_overflow(page)
         page.screenshot(path=str(SHOTS / "phase3-invoice-desktop.png"), full_page=True)
 
@@ -98,6 +101,8 @@ def run_check(app_errors: list[str]) -> None:
         expect(page.locator(".classification-hint")).to_contain_text(
             "Type not recognised"
         )
+        page.click("[data-toggle-advanced]")
+        expect(page.locator("[data-advanced-panel]")).to_be_visible()
         expect(page.locator(".schema-sheet").first).to_be_visible(timeout=30_000)
         assert page.locator("[data-schema-column]").count() >= 2
 
@@ -107,7 +112,7 @@ def run_check(app_errors: list[str]) -> None:
             "Schema approved", timeout=15_000
         )
         with page.expect_download(timeout=60_000) as download_info:
-            page.locator("[data-export-workbook]").first.click()
+            page.locator("[data-approve-export]").click()
         download = download_info.value
         downloaded = Path(tempfile.mkdtemp(prefix="docu-sheet-ui-phase3-")) / "unknown.xlsx"
         download.save_as(downloaded)

@@ -36,14 +36,54 @@
         <svg class="icon" aria-hidden="true"><use href="#i-{{ document_type.icon }}"></use></svg>
         {{ document_type.label }}{% if document_type.confidence_pct is not none %} · {{ document_type.confidence_pct }}%{% endif %}
       </span>
-      <button class="btn btn--dark" type="button" data-export-workbook>
-        <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
-        Export Excel
-      </button>
     </div>
   </header>
 
-  <div class="review-layout">
+  <div class="review-layout review-layout--simple">
+    <section class="panel review-output" aria-labelledby="review-output-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Simple mode</p>
+          <h2 id="review-output-title">Output preview</h2>
+          <p class="muted schema-intro">We picked the cleanest rules-based layout. Check what will be exported, then approve and download in one click.</p>
+        </div>
+        <span class="section-meta" data-preview-meta></span>
+      </div>
+
+      <div class="schema-status" data-schema-status hidden role="status" aria-live="polite">
+        <span class="schema-status__dot" aria-hidden="true"></span>
+        <span data-schema-status-text></span>
+      </div>
+
+      {% if document_type.is_unknown %}
+        <div class="classification-hint" role="note">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+          <p><strong>Type not recognised with enough confidence.</strong> The document is still fully usable. Use Advanced to adjust the layout before exporting.</p>
+        </div>
+      {% endif %}
+
+      <div class="review-simple__actions">
+        <button class="btn btn--dark btn--approve-export" type="button" data-approve-export>
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+          <span data-approve-export-label>Approve &amp; Export</span>
+        </button>
+        <button
+          class="btn btn--light"
+          type="button"
+          data-toggle-advanced
+          aria-expanded="false"
+          aria-controls="review-advanced"
+        >
+          <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>
+          <span data-advanced-label>Advanced</span>
+        </button>
+      </div>
+      <p class="review-save-note review-simple__note" data-approval-note>One click approves the suggested schema and downloads the Excel workbook.</p>
+
+      <div class="validation-summary" data-validation-summary aria-live="polite"></div>
+      <div class="preview-wrap" data-preview></div>
+    </section>
+
     <section class="panel review-source" aria-labelledby="review-source-title">
       <div class="section-head">
         <div>
@@ -124,7 +164,9 @@
         <p><span class="legend-dot legend-dot--low"></span> Check this value</p>
       </div>
     </section>
+  </div>
 
+  <div class="review-advanced" id="review-advanced" data-advanced-panel hidden>
     <section class="panel review-fields" aria-labelledby="review-fields-title">
       <div class="section-head">
         <div>
@@ -199,138 +241,123 @@
         </div>
       {% endif %}
     </section>
-  </div>
 
-  {% if table_count %}
-    <section class="panel review-tables" aria-labelledby="review-tables-title">
-      <div class="section-head">
-        <div>
-          <p class="eyebrow">Detected tables</p>
-          <h2 id="review-tables-title">Table corrections</h2>
+    {% if table_count %}
+      <section class="panel review-tables" aria-labelledby="review-tables-title">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">Detected tables</p>
+            <h2 id="review-tables-title">Table corrections</h2>
+          </div>
+          <span class="section-meta">{{ table_count }} table{% if table_count != 1 %}s{% endif %}</span>
         </div>
-        <span class="section-meta">{{ table_count }} table{% if table_count != 1 %}s{% endif %}</span>
-      </div>
 
-      {% for page in result.pages %}
-        {% for table in page.tables %}
-          <article class="extracted-table" data-table-editor data-table-page="{{ page.page_number }}" data-table-id="{{ table.table_id }}">
-            <header class="extracted-table__head">
-              <div>
-                <p class="eyebrow">Page {{ page.page_number }}</p>
-                <h3>Table {{ loop.index }} · {{ table.rows|length }} row{% if table.rows|length != 1 %}s{% endif %}</h3>
-              </div>
-              {% if table.bbox %}
-                <button
-                  class="btn btn--plain btn--tiny"
-                  type="button"
-                  data-show-source
-                  data-source-page="{{ page.page_number }}"
-                  data-source-bbox="{{ table.bbox|join(',') }}"
-                >
-                  <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
-                  Show region
-                </button>
-              {% endif %}
-            </header>
-            <div class="table-scroll">
-              <table class="review-table">
-                <thead>
-                  <tr>
-                    {% for header in table.headers %}
-                      <th>{{ header or 'Column ' ~ loop.index }}</th>
-                    {% endfor %}
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for row in table.rows %}
-                    {% set row_index = loop.index0 %}
+        {% for page in result.pages %}
+          {% for table in page.tables %}
+            <article class="extracted-table" data-table-editor data-table-page="{{ page.page_number }}" data-table-id="{{ table.table_id }}">
+              <header class="extracted-table__head">
+                <div>
+                  <p class="eyebrow">Page {{ page.page_number }}</p>
+                  <h3>Table {{ loop.index }} · {{ table.rows|length }} row{% if table.rows|length != 1 %}s{% endif %}</h3>
+                </div>
+                {% if table.bbox %}
+                  <button
+                    class="btn btn--plain btn--tiny"
+                    type="button"
+                    data-show-source
+                    data-source-page="{{ page.page_number }}"
+                    data-source-bbox="{{ table.bbox|join(',') }}"
+                  >
+                    <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+                    Show region
+                  </button>
+                {% endif %}
+              </header>
+              <div class="table-scroll">
+                <table class="review-table">
+                  <thead>
                     <tr>
-                      {% for cell in row.cells %}
-                        <td>
-                          <input
-                            type="text"
-                            value="{{ cell.text }}"
-                            data-table-cell
-                            data-row="{{ row_index }}"
-                            data-column="{{ loop.index0 }}"
-                            aria-label="{{ table.headers[loop.index0] if loop.index0 < table.headers|length else 'Cell' }} on page {{ page.page_number }}"
-                          >
-                        </td>
+                      {% for header in table.headers %}
+                        <th>{{ header or 'Column ' ~ loop.index }}</th>
                       {% endfor %}
                     </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-          </article>
+                  </thead>
+                  <tbody>
+                    {% for row in table.rows %}
+                      {% set row_index = loop.index0 %}
+                      <tr>
+                        {% for cell in row.cells %}
+                          <td>
+                            <input
+                              type="text"
+                              value="{{ cell.text }}"
+                              data-table-cell
+                              data-row="{{ row_index }}"
+                              data-column="{{ loop.index0 }}"
+                              aria-label="{{ table.headers[loop.index0] if loop.index0 < table.headers|length else 'Cell' }} on page {{ page.page_number }}"
+                            >
+                          </td>
+                        {% endfor %}
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          {% endfor %}
         {% endfor %}
-      {% endfor %}
 
-      <div class="review-form-actions">
-        <button class="btn btn--dark" type="button" data-save-records>
-          <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
-          Save table corrections
-        </button>
-      </div>
-    </section>
-  {% endif %}
-
-  <section class="panel schema-panel" aria-labelledby="schema-title">
-    <div class="section-head schema-panel__head">
-      <div>
-        <p class="eyebrow">Excel structure</p>
-        <h2 id="schema-title">Schema editor</h2>
-        <p class="muted schema-intro">Choose what each column contains, then preview the rows before exporting.</p>
-      </div>
-      <div class="schema-toolbar">
-        <label class="schema-template-picker">
-          <span class="sr-only">Load a saved template</span>
-          <select data-template-select aria-label="Load a saved template">
-            <option value="">Load template…</option>
-          </select>
-        </label>
-        <button class="btn btn--light btn--small" type="button" data-load-template>Load</button>
-        <button class="btn btn--light btn--small" type="button" data-save-template>Save as template</button>
-      </div>
-    </div>
-
-    <p class="muted schema-template-hint" data-template-hint hidden></p>
-
-    <div class="schema-status" data-schema-status hidden role="status" aria-live="polite">
-      <span class="schema-status__dot" aria-hidden="true"></span>
-      <span data-schema-status-text></span>
-    </div>
-
-    {% if document_type.is_unknown %}
-      <div class="classification-hint" role="note">
-        <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
-        <p><strong>Type not recognised with enough confidence.</strong> The document is still fully usable; map its fields and tables manually in the schema editor below.</p>
-      </div>
+        <div class="review-form-actions">
+          <button class="btn btn--dark" type="button" data-save-records>
+            <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+            Save table corrections
+          </button>
+        </div>
+      </section>
     {% endif %}
 
-    <div class="schema-editor" data-schema-editor>
-      <p class="muted">Loading the current schema…</p>
-    </div>
+    <section class="panel schema-panel" aria-labelledby="schema-title">
+      <div class="section-head schema-panel__head">
+        <div>
+          <p class="eyebrow">Excel structure</p>
+          <h2 id="schema-title">Schema editor</h2>
+          <p class="muted schema-intro">Advanced: change sheets, columns, sources and templates before saving.</p>
+        </div>
+        <div class="schema-toolbar">
+          <label class="schema-template-picker">
+            <span class="sr-only">Load a saved template</span>
+            <select data-template-select aria-label="Load a saved template">
+              <option value="">Load template…</option>
+            </select>
+          </label>
+          <button class="btn btn--light btn--small" type="button" data-load-template>Load</button>
+          <button class="btn btn--light btn--small" type="button" data-save-template>Save as template</button>
+        </div>
+      </div>
 
-    <div class="schema-actions">
-      <button class="btn btn--dark" type="button" data-save-schema>
-        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
-        Save &amp; approve schema
-      </button>
-      <button class="btn btn--light" type="button" data-add-sheet>
-        <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
-        Add sheet
-      </button>
-      <button class="btn btn--light" type="button" data-export-workbook>
-        <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
-        Export Excel
-      </button>
-      <span class="review-save-note" data-schema-note></span>
-    </div>
+      <p class="muted schema-template-hint" data-template-hint hidden></p>
 
-    <div class="validation-summary" data-validation-summary aria-live="polite"></div>
-    <div class="preview-wrap" data-preview></div>
-  </section>
+      <div class="schema-editor" data-schema-editor>
+        <p class="muted">Loading the current schema…</p>
+      </div>
+
+      <div class="schema-actions">
+        <button class="btn btn--dark" type="button" data-save-schema>
+          <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+          Save &amp; approve schema
+        </button>
+        <button class="btn btn--light" type="button" data-add-sheet>
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+          Add sheet
+        </button>
+        <button class="btn btn--light" type="button" data-export-workbook>
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+          Export Excel
+        </button>
+        <span class="review-save-note" data-schema-note></span>
+      </div>
+    </section>
+  </div>
 </div>
 {% endblock %}
 

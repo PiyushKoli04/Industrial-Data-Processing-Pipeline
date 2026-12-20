@@ -22,6 +22,13 @@
   const templateHint = root.querySelector("[data-template-hint]");
   const schemaStatusEl = root.querySelector("[data-schema-status]");
   const schemaStatusText = root.querySelector("[data-schema-status-text]");
+  const previewMeta = root.querySelector("[data-preview-meta]");
+  const advancedPanel = root.querySelector("[data-advanced-panel]");
+  const advancedToggle = root.querySelector("[data-toggle-advanced]");
+  const advancedLabel = root.querySelector("[data-advanced-label]");
+  const approveButton = root.querySelector("[data-approve-export]");
+  const approveLabel = root.querySelector("[data-approve-export-label]");
+  const approvalNote = root.querySelector("[data-approval-note]");
 
   let schema = null;
   let schemaStatus = "none";
@@ -33,6 +40,7 @@
   let reportSummary = null;
   let templates = new Map();
   let dirty = false;
+  let exporting = false;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -175,11 +183,13 @@
   function markDirty() {
     dirty = true;
     if (schemaNote) schemaNote.textContent = "Unsaved schema changes.";
+    updateSimpleState();
   }
 
   function setNote(message) {
     if (schemaNote) schemaNote.textContent = message || "";
     dirty = false;
+    updateSimpleState();
   }
 
   function suggestionSource(record) {
@@ -225,13 +235,51 @@
         ? `Rules fallback: ${suggestion.fallback_reason}`
         : "";
       setSchemaStatus(
-        `Suggested by ${suggestionSource(suggestion)} · not approved yet. Review the columns, then save to approve.`,
+        `Suggested by ${suggestionSource(suggestion)} · not approved yet. Check the preview, then approve & export.`,
         "suggested",
         detail
       );
       return;
     }
     setSchemaStatus("");
+  }
+
+  function updateSimpleState() {
+    if (approveButton) approveButton.disabled = Boolean(exporting);
+    if (approveLabel) {
+      let label = "Approve & Export";
+      if (exporting) {
+        label = "Preparing…";
+      } else if (schemaStatus === "approved") {
+        label = dirty ? "Save & Export" : "Export Excel";
+      }
+      approveLabel.textContent = label;
+    }
+    if (!approvalNote) return;
+    if (schemaStatus === "approved" && !dirty) {
+      approvalNote.textContent = "Schema approved. Export the workbook in one click.";
+    } else if (schemaStatus === "approved") {
+      approvalNote.textContent = "Your schema edits are saved and exported in one click.";
+    } else if (schemaStatus === "suggested" && dirty) {
+      approvalNote.textContent = "Your schema edits are saved, approved and exported in one click.";
+    } else if (schemaStatus === "suggested") {
+      approvalNote.textContent = "One click approves the suggested schema and downloads the Excel workbook.";
+    } else {
+      approvalNote.textContent = "One click approves the prepared schema and downloads the Excel workbook.";
+    }
+  }
+
+  function toggleAdvanced(forceOpen) {
+    if (!advancedPanel || !advancedToggle) return;
+    const open = typeof forceOpen === "boolean" ? forceOpen : advancedPanel.hidden;
+    advancedPanel.hidden = !open;
+    advancedToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (advancedLabel) advancedLabel.textContent = open ? "Hide advanced" : "Advanced";
+    if (open) {
+      window.requestAnimationFrame(() => {
+        advancedPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
   }
 
   function inputField(value, attributes, type) {
@@ -514,15 +562,25 @@
       }
       summary.appendChild(list);
     } else if (counts.records) {
-      summary.appendChild(element("p", "muted", "No review flags. The workbook is ready to export."));
+      summary.appendChild(element(
+        "p",
+        "muted",
+        schemaStatus === "approved"
+          ? "No review flags. The workbook is ready to export."
+          : "No review flags. Approve & export when ready."
+      ));
     }
   }
 
   function renderPreview() {
     if (!preview) return;
     preview.replaceChildren();
-    if (!schema) return;
+    if (!schema) {
+      if (previewMeta) previewMeta.textContent = "";
+      return;
+    }
     let hasRows = false;
+    let totalRows = 0;
 
     schema.sheets.forEach((sheet) => {
       const sheetRecords = records.filter((record) => record.sheet === sheet.name);
@@ -538,6 +596,7 @@
         return;
       }
       hasRows = true;
+      totalRows += sheetRecords.length;
 
       const scroll = element("div", "table-scroll");
       const table = element("table", "preview-table");
@@ -578,34 +637,61 @@
       preview.appendChild(section);
     });
 
+    if (previewMeta) {
+      previewMeta.textContent = hasRows
+        ? `${schema.sheets.length} sheet${schema.sheets.length === 1 ? "" : "s"} · ${totalRows} row${totalRows === 1 ? "" : "s"}`
+        : `${schema.sheets.length} sheet${schema.sheets.length === 1 ? "" : "s"}`;
+    }
     if (!hasRows && schema.sheets.length) {
-      preview.appendChild(element("p", "muted", "The current schema produced no rows."));
+      preview.appendChild(element(
+        "p",
+        "muted",
+        schemaStatus === "suggested"
+          ? "The suggested output has no rows yet. Open Advanced to adjust the schema."
+          : "The current schema produced no rows."
+      ));
     }
   }
 
   function applyPayload(payload) {
     suggestion = payload.suggestion || null;
+    availableFields = payload.available_fields || [];
+    availableTables = payload.available_tables || [];
     if (payload.schema) {
       schema = payload.schema;
       schemaStatus = "approved";
-    } else if (!schema) {
-      if (suggestion && suggestion.schema) {
-        schema = clone(suggestion.schema);
-        schemaStatus = "suggested";
+      records = payload.records || [];
+      issues = payload.issues || [];
+      reportSummary = payload.summary || null;
+    } else {
+      if (
+        !schema ||
+        (!dirty && schemaStatus !== "suggested" && schemaStatus !== "approved")
+      ) {
+        if (suggestion && suggestion.schema) {
+          schema = clone(suggestion.schema);
+          schemaStatus = "suggested";
+        } else if (!schema) {
+          schema = fallbackSchema();
+          schemaStatus = "none";
+        }
+      }
+      if (schemaStatus === "suggested" && suggestion && suggestion.schema) {
+        const suggestedPreview = payload.suggested_preview || {};
+        records = suggestedPreview.records || [];
+        issues = suggestedPreview.issues || [];
+        reportSummary = suggestedPreview.summary || null;
       } else {
-        schema = fallbackSchema();
-        schemaStatus = "none";
+        records = [];
+        issues = [];
+        reportSummary = null;
       }
     }
-    availableFields = payload.available_fields || [];
-    availableTables = payload.available_tables || [];
-    records = payload.records || [];
-    issues = payload.issues || [];
-    reportSummary = payload.summary || null;
     renderSchemaStatus();
     renderSchema();
     renderSummary();
     renderPreview();
+    updateSimpleState();
   }
 
   async function readJson(response) {
@@ -734,6 +820,29 @@
     }
     showToast("Preparing the workbook…");
     window.location.assign(`/api/jobs/${encodeURIComponent(jobId)}/export.xlsx`);
+  }
+
+  async function approveAndExport() {
+    if (exporting) return;
+    if (!schema) {
+      showToast("Add a sheet before exporting.", "error");
+      return;
+    }
+    exporting = true;
+    updateSimpleState();
+    try {
+      if (schemaStatus !== "approved" || dirty) {
+        const approved = await saveSchema({ silent: true });
+        if (!approved) return;
+        showToast("Schema approved. Your download is starting…");
+      } else {
+        showToast("Preparing the workbook…");
+      }
+      window.location.assign(`/api/jobs/${encodeURIComponent(jobId)}/export.xlsx`);
+    } finally {
+      exporting = false;
+      window.setTimeout(updateSimpleState, 900);
+    }
   }
 
   async function refreshTemplates() {
@@ -1017,6 +1126,14 @@
     if (event.target.closest("[data-save-records]")) {
       const form = event.target.closest("form");
       if (!form) saveRecords();
+    }
+    if (event.target.closest("[data-approve-export]")) {
+      approveAndExport();
+      return;
+    }
+    if (event.target.closest("[data-toggle-advanced]")) {
+      toggleAdvanced();
+      return;
     }
     if (event.target.closest("[data-save-schema]")) {
       saveSchema();

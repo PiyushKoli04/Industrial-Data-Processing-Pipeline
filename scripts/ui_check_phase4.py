@@ -3,10 +3,11 @@
     python scripts/ui_check_phase4.py
 
 The script starts its own Flask server against a temporary data directory. It
-checks that an offline rules suggestion pre-fills the editor, is marked as not
-approved, that approval unlocks export, that the approved schema can become a
-template, and that Settings reports the offline default. Screenshots are
-written to docs/screenshots/.
+checks that an offline rules suggestion loads into Simple mode as a clean
+output preview before approval, that the advanced editor stays behind the
+Advanced toggle, that Approve & Export approves and downloads in one click,
+that the approved schema can become a template, and that Settings reports the
+offline default. Screenshots are written to docs/screenshots/.
 """
 
 from __future__ import annotations
@@ -76,44 +77,57 @@ def run_check(app_errors: list[str]) -> None:
         page.wait_for_url("**/review", timeout=30_000)
         review_url = page.url
 
-        # The suggestion is pre-filled but clearly unapproved.
+        # Simple mode previews the clean suggestion before approval.
+        expect(page.locator("[data-preview]")).to_be_visible(timeout=30_000)
+        expect(page.locator("[data-preview]")).to_contain_text("Extracted data")
+        expect(page.locator("[data-preview]")).to_contain_text("1042")
+        expect(page.locator("[data-preview]")).to_contain_text("Notebook")
+        expect(page.locator("[data-preview]")).not_to_contain_text("Column 2")
+        expect(page.locator("[data-schema-status]")).to_contain_text(
+            "Suggested by built-in rules"
+        )
+        expect(page.locator("[data-schema-status]")).to_contain_text("not approved yet")
+        expect(page.locator("[data-advanced-panel]")).to_be_hidden()
+        expect(page.locator("[data-approve-export]")).to_be_visible()
+        expect(page.locator("[data-approve-export]")).to_contain_text("Approve & Export")
+        expect(page.locator("[data-approval-note]")).to_contain_text("One click approves")
+        no_horizontal_overflow(page)
+        page.screenshot(path=str(SHOTS / "phase4-review-suggested.png"), full_page=True)
+
+        # Advanced reveals the full editor and the corrections workspace.
+        page.click("[data-toggle-advanced]")
+        expect(page.locator("[data-toggle-advanced]")).to_have_attribute(
+            "aria-expanded", "true"
+        )
+        expect(page.locator("[data-advanced-panel]")).to_be_visible()
         expect(page.locator(".schema-sheet").first).to_be_visible(timeout=30_000)
+        expect(page.locator("[data-field-editor]")).to_be_visible()
         expect(page.locator("[data-schema-note]")).to_contain_text(
             "Suggestion loaded", timeout=15_000
         )
-        expect(page.locator("[data-schema-status]")).to_contain_text(
-            "Suggested by offline rules"
-        )
-        expect(page.locator("[data-schema-status]")).to_contain_text("not approved yet")
         headers = page.locator('input[data-bind="header"]').evaluate_all(
             "els => els.map(el => el.value)"
         )
         assert "Invoice No" in headers, headers
         assert "Invoice Date" in headers, headers
         assert "Item" in headers, headers
-        no_horizontal_overflow(page)
-        page.screenshot(path=str(SHOTS / "phase4-review-suggested.png"), full_page=True)
 
-        # Export is blocked until the user explicitly approves the schema.
+        # The advanced export button is blocked until the schema is approved.
         page.locator("[data-export-workbook]").first.click()
         expect(page.locator("#toast-region")).to_contain_text(
             "Save & approve the schema before exporting.", timeout=10_000
         )
 
-        # Saving is the approval action. The exact suggestion is recorded as-is.
-        page.locator("[data-save-schema]").click()
-        expect(page.locator("[data-schema-note]")).to_contain_text(
-            "Schema approved", timeout=15_000
+        # Hiding Advanced leaves Simple mode ready for the one-click flow.
+        page.click("[data-toggle-advanced]")
+        expect(page.locator("[data-advanced-panel]")).to_be_hidden()
+        expect(page.locator("[data-toggle-advanced]")).to_have_attribute(
+            "aria-expanded", "false"
         )
-        expect(page.locator("[data-schema-status]")).to_contain_text(
-            "Schema approved as suggested", timeout=15_000
-        )
-        expect(page.locator(".preview-sheet").first).to_contain_text("1042")
-        page.screenshot(path=str(SHOTS / "phase4-review-approved.png"), full_page=True)
 
-        # Export is now unlocked and produces a workbook.
+        # One click approves the suggestion as-is and downloads the workbook.
         with page.expect_download(timeout=60_000) as download_info:
-            page.locator("[data-export-workbook]").first.click()
+            page.locator("[data-approve-export]").click()
         download = download_info.value
         downloaded = (
             Path(tempfile.mkdtemp(prefix="docu-sheet-ui-phase4-")) / "invoice.xlsx"
@@ -121,12 +135,21 @@ def run_check(app_errors: list[str]) -> None:
         download.save_as(downloaded)
         workbook = load_workbook(downloaded)
         try:
-            assert "Extracted data" in workbook.sheetnames
-            assert "Table 1" in workbook.sheetnames
+            assert workbook.sheetnames[:2] == ["Extracted data", "Table 1"]
+            rows = list(workbook["Table 1"].iter_rows(values_only=True))
+            assert "Column 2" not in rows[0], rows[0]
         finally:
             workbook.close()
+        expect(page.locator("[data-schema-status]")).to_contain_text(
+            "Schema approved as suggested", timeout=15_000
+        )
+        expect(page.locator("[data-approve-export]")).to_contain_text(
+            "Export Excel", timeout=5_000
+        )
+        expect(page.locator(".preview-sheet").first).to_contain_text("1042")
+        page.screenshot(path=str(SHOTS / "phase4-review-approved.png"), full_page=True)
 
-        # Reloading keeps the approval status.
+        # Reloading keeps the approval status and hides Advanced again.
         page.reload(wait_until="networkidle")
         expect(page.locator("[data-schema-status]")).to_contain_text(
             "Schema approved as suggested", timeout=30_000
@@ -134,8 +157,12 @@ def run_check(app_errors: list[str]) -> None:
         expect(page.locator("[data-schema-note]")).to_contain_text(
             "Approved schema loaded", timeout=15_000
         )
+        expect(page.locator("[data-advanced-panel]")).to_be_hidden()
+        expect(page.locator("[data-preview]")).to_contain_text("1042")
 
         # Saving a template approves the current schema first and reuses it.
+        page.click("[data-toggle-advanced]")
+        expect(page.locator("[data-advanced-panel]")).to_be_visible()
         page.once("dialog", lambda dialog: dialog.accept("Phase 4 invoice template"))
         page.locator("[data-save-template]").click()
         expect(page.locator("#toast-region")).to_contain_text(
@@ -146,9 +173,9 @@ def run_check(app_errors: list[str]) -> None:
 
         # Settings reports the offline rules default and text exclusion.
         page.goto(BASE + "/settings", wait_until="networkidle")
-        expect(page.locator("body")).to_contain_text("Rules · fully offline")
+        expect(page.locator("body")).to_contain_text("Rules · built-in")
         expect(page.locator("body")).to_contain_text("Excluded")
-        expect(page.locator("body")).to_contain_text("Offline by default")
+        expect(page.locator("body")).to_contain_text("Standard by default")
         page.screenshot(path=str(SHOTS / "phase4-settings.png"), full_page=True)
 
         # The approved review page stays usable at mobile width.
@@ -157,6 +184,8 @@ def run_check(app_errors: list[str]) -> None:
         expect(page.locator("[data-schema-status]")).to_contain_text(
             "Schema approved as suggested", timeout=30_000
         )
+        expect(page.locator("[data-preview]")).to_contain_text("1042")
+        expect(page.locator("[data-advanced-panel]")).to_be_hidden()
         no_horizontal_overflow(page)
         page.screenshot(path=str(SHOTS / "phase4-review-mobile.png"), full_page=True)
         browser.close()
@@ -194,8 +223,8 @@ def main() -> int:
             print(f"  - {error}")
         return 1
     print(
-        "Phase 4 UI check passed: unapproved suggestion, approval metadata, "
-        "export, template reuse, settings and mobile layout."
+        "Phase 4 UI check passed: simple preview, advanced toggle, one-click "
+        "approve & export, template reuse, settings and mobile layout."
     )
     return 0
 
