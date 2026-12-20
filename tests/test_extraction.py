@@ -362,6 +362,169 @@ def test_pattern_fallback_trims_sentence_punctuation():
     assert fields["invoice_no"].raw_value == "INV-2026-0418"
 
 
+def marksheet_words() -> tuple[list[Word], np.ndarray]:
+    """Synthetic 300-DPI-style marksheet with a dark header and pale grid.
+
+    Mirrors the real-world failure: a coloured header row, pale rules, wrapped
+    "Mathemati/cs" header, title/form labels that look like field names and a
+    page width that triggers downscaling before table detection.
+    """
+    col_bounds = [120, 220, 820, 1070, 1320, 1570, 1820, 2080]
+    header_top, header_bottom = 270, 450
+    row_bounds = [450, 600, 750, 900, 1050]
+    image = Image.new("RGB", (2200, 1300), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((col_bounds[0], header_top, col_bounds[-1], header_bottom), fill=(23, 52, 92))
+    rule_colour = (216, 216, 216)
+    for x in col_bounds:
+        draw.line((x, header_top, x, row_bounds[-1]), fill=rule_colour, width=4)
+    for y in [header_top, *row_bounds]:
+        draw.line((col_bounds[0], y, col_bounds[-1], y), fill=rule_colour, width=4)
+
+    def centred(
+        parts: list[str],
+        left: int,
+        right: int,
+        y: float,
+        height: float,
+        factor: float = 12.5,
+    ) -> list[Word]:
+        widths = [max(14.0, len(part) * factor) for part in parts]
+        gap = 6.0
+        total = sum(widths) + gap * (len(parts) - 1)
+        cursor = (left + right - total) / 2.0
+        result = []
+        for part, width in zip(parts, widths):
+            result.append(word(part, cursor, y, width, height=height))
+            cursor += width + gap
+        return result
+
+    words: list[Word] = []
+    words += [
+        word("Student", 120, 20, 190, height=70),
+        word("Marks", 320, 20, 150, height=70),
+        word("&", 480, 20, 36, height=70),
+        word("Average", 526, 20, 200, height=70),
+        word("Sheet", 736, 20, 140, height=70),
+    ]
+    words += [
+        word("Class", 120, 115, 64, height=42),
+        word("/", 190, 115, 12, height=42),
+        word("Grade:", 208, 115, 70, height=42),
+        word("Term", 1300, 115, 58, height=42),
+        word("/", 1364, 115, 12, height=42),
+        word("Exam:", 1382, 115, 66, height=42),
+    ]
+    words += [
+        word("Student", 120, 175, 82, height=42),
+        word("Name:", 206, 175, 66, height=42),
+        word("Aarav", 284, 175, 62, height=42),
+        word("Sharma", 352, 175, 78, height=42),
+        word("Term:", 1300, 175, 58, height=42),
+        word("Spring", 1364, 175, 70, height=42),
+    ]
+
+    header_y = 336
+    for index, parts in enumerate(
+        [["#"], ["Student", "Name"], [], ["Science"], ["English"], ["Total"], ["Average"]]
+    ):
+        words += centred(parts, col_bounds[index], col_bounds[index + 1], header_y, 48)
+    words += centred(["Mathemati"], col_bounds[2], col_bounds[3], 316, 45)
+    words += centred(["cs"], col_bounds[2], col_bounds[3], 368, 43)
+
+    rows = [
+        (0, [["1"], ["Aarav", "Sharma"], ["88"], ["92"], ["85"], ["265"], ["88.33"]]),
+        (1, [["2"], ["Priya", "Patel"], ["95"], ["89"], ["91"], ["275"], ["91.67"]]),
+        (2, [["3"], ["Rohan", "Mehta"], ["76"], ["81"], ["78"], ["235"], ["78.33"]]),
+        (3, [[], ["Class", "Average"], ["83.50"], ["84.00"], ["84.50"], ["252.00"], ["84.00"]]),
+    ]
+    for row_index, cell_parts in rows:
+        y = row_bounds[row_index] + 54
+        for column_index, parts in enumerate(cell_parts):
+            if parts:
+                words += centred(
+                    parts,
+                    col_bounds[column_index],
+                    col_bounds[column_index + 1],
+                    y,
+                    42,
+                )
+
+    words += [
+        word("Average", 120, 1085, 86, height=42),
+        word("Calculation", 214, 1085, 112, height=42),
+        word("Reference", 334, 1085, 100, height=42),
+        word("Student", 120, 1140, 70, height=42),
+        word("Average:", 198, 1140, 78, height=42),
+        word("Add", 284, 1140, 40, height=42),
+        word("marks", 332, 1140, 62, height=42),
+        word("and", 402, 1140, 44, height=42),
+        word("divide", 454, 1140, 60, height=42),
+        word("by", 522, 1140, 28, height=42),
+        word("10.", 558, 1140, 32, height=42),
+        word("Student", 120, 1210, 60, height=35),
+        word("Marks", 190, 1210, 58, height=35),
+        word("&", 256, 1210, 18, height=35),
+        word("Average", 282, 1210, 78, height=35),
+        word("Sheet", 368, 1210, 54, height=35),
+        word("Page", 1840, 1210, 44, height=35),
+        word("1", 1892, 1210, 10, height=35),
+        word("of", 1910, 1210, 20, height=35),
+        word("1", 1938, 1210, 10, height=35),
+    ]
+    return words, np.array(image)
+
+
+def test_ruled_marksheet_with_dark_header_and_pale_grid_extracts_all_rows():
+    words, image = marksheet_words()
+    tables = detect_tables(image, words, 1)
+    assert len(tables) == 1
+    table = tables[0]
+    assert table.headers == [
+        "#",
+        "Student Name",
+        "Mathematics",
+        "Science",
+        "English",
+        "Total",
+        "Average",
+    ]
+    assert [[cell.text for cell in row.cells] for row in table.rows] == [
+        ["1", "Aarav Sharma", "88", "92", "85", "265", "88.33"],
+        ["2", "Priya Patel", "95", "89", "91", "275", "91.67"],
+        ["3", "Rohan Mehta", "76", "81", "78", "235", "78.33"],
+        ["", "Class Average", "83.50", "84.00", "84.50", "252.00", "84.00"],
+    ]
+
+    extraction = extract_page(image, words, 1)
+    fields = {field.key: field for field in extraction.fields}
+    assert fields["student_name"].value == "Aarav Sharma"
+    assert fields["semester"].value == "Spring"
+    assert len(extraction.tables) == 1
+
+
+def test_fallback_marksheet_skips_prose_after_table_and_reads_header_fragments():
+    words, _ = marksheet_words()
+    tables = detect_tables(None, words, 1)
+    assert len(tables) == 1
+    table = tables[0]
+    assert table.headers == [
+        "#",
+        "Student Name",
+        "Mathematics",
+        "Science",
+        "English",
+        "Total",
+        "Average",
+    ]
+    assert [[cell.text for cell in row.cells] for row in table.rows] == [
+        ["1", "Aarav Sharma", "88", "92", "85", "265", "88.33"],
+        ["2", "Priya Patel", "95", "89", "91", "275", "91.67"],
+        ["3", "Rohan Mehta", "76", "81", "78", "235", "78.33"],
+        ["", "Class Average", "83.50", "84.00", "84.50", "252.00", "84.00"],
+    ]
+
+
 def test_schema_builder_keeps_identifiers_text_and_infers_types():
     from tests.phase2_fixtures import make_result
 

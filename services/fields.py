@@ -439,6 +439,28 @@ def _field_quality(field: FieldValue) -> tuple[float, int, int]:
     )
 
 
+def _has_word_colon(text: str) -> bool:
+    """True for labels/prose like ``Exam:`` or ``Average: Add ...``.
+
+    Colons inside times such as ``10:30`` are not label markers.
+    """
+    return re.search(r"[A-Za-z]:|:[A-Za-z]", text) is not None
+
+
+def _trailing_value_allowed(
+    rule: FieldRule, label_words: Sequence[Word], trailing: Sequence[Word]
+) -> bool:
+    if not trailing:
+        return False
+    if any(_has_word_colon(word.text) for word in trailing):
+        return False
+    return not (
+        rule.key == "student_name"
+        and len(label_words) == 1
+        and not label_words[0].text.rstrip().endswith((":", "#"))
+    )
+
+
 def _pattern_fields(
     lines: Sequence[TextLine],
     existing: dict[str, FieldValue],
@@ -598,6 +620,11 @@ def extract_fields(
 
             field: FieldValue | None = None
             if trailing:
+                if not _trailing_value_allowed(rule, label_words, trailing):
+                    # The line is a heading, compound label or prose sentence,
+                    # not a field followed by a value. Do not steal a value
+                    # from a lower line either.
+                    continue
                 parsed = _parsed_span(trailing, rule.data_type)
                 if parsed is not None:
                     subset, _ = parsed
@@ -611,7 +638,7 @@ def extract_fields(
                     )
 
             # A label and its value are often separate visual columns on the
-            # same row (e.g. "Subtotal    $2,400.00" or "FROM    BILL TO").
+            # same row (e.g. "Subtotal    $2,400.00", "Tax (10%)    $240.00").
             if field is None:
                 for other in segments[segment_index + 1 :]:
                     if _starts_with_label(other):
@@ -642,7 +669,7 @@ def extract_fields(
                     False,
                 )
 
-            if field is None:
+            if field is None and not trailing:
                 below = _value_below_segment(
                     row_index, segment, lines, segments_by_row
                 )
