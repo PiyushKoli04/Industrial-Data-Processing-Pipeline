@@ -112,8 +112,10 @@ The SQLite database then lives at `/var/data/app.db`.
   first for confident printed text and only invokes the CPU-heavy OCRia-nano
   model for handwriting or uncertain pages. On the free plan, a warm printed
   page completes in roughly 15 seconds and a handwritten page in roughly 40
-  seconds (measured with 0.1 CPU and 512 MB). A 100-page document will therefore
-  take many minutes; raise the limits only on a larger plan.
+  seconds (measured with 0.1 CPU and 512 MB). Page previews are encoded with
+  fast PIL PNG compression so saving previews does not stall the 0.1 CPU.
+  A 100-page document will therefore take many minutes; raise the limits only
+  on a larger plan.
 - **Sleep after 15 minutes idle.** The first request afterwards takes roughly
   30–60 seconds to wake the service.
 - **OCRia-nano is bundled.** The image downloads the Hugging Face model at build
