@@ -541,7 +541,7 @@ def _fallback_table(
     if len(lines) < 2:
         return None
 
-    best: tuple[int, int, int, list[TextLine]] | None = None
+    best: tuple[tuple[int, ...], list[TextLine], TextLine | None] | None = None
     index = 0
     while index < len(lines):
         line = lines[index]
@@ -558,30 +558,41 @@ def _fallback_table(
             run.append(lines[cursor])
             cursor += 1
         if len(run) >= 2:
+            if _looks_like_data_line(run[0]):
+                header_line = _header_above(lines, index, run[0])
+                data_lines = run
+            else:
+                header_line = run[0]
+                data_lines = run[1:]
             numeric_rows = sum(
                 1
-                for candidate in run[1:]
+                for candidate in data_lines
                 if any(_looks_numeric(word.text) for word in candidate.words)
             )
             if numeric_rows >= 1:
-                score = (len(run), len(line.words), index)
-                if best is None or score > best[:3]:
-                    best = (*score, run)
+                # Prefer a block with a recognisable header, then a block with
+                # the most numeric rows. This stops a letterhead/address block
+                # (which may contain dates and street numbers) from beating the
+                # real line-item table later on the page.
+                known_header = int(
+                    header_line is not None and _looks_like_header(header_line)
+                )
+                score = (
+                    known_header,
+                    numeric_rows,
+                    len(run),
+                    len(line.words),
+                    -index,
+                )
+                if best is None or score > best[0]:
+                    best = (score, run, header_line)
         index = max(cursor, index + 1)
 
     if best is None:
         return None
 
-    run = best[3]
-    start_index = best[2]
-    first = run[0]
-
-    if _looks_like_data_line(first):
-        header_line = _header_above(lines, start_index, first)
-        data_lines = run
-    else:
-        header_line = first
-        data_lines = run[1:]
+    _, run, header_line = best
+    data_lines = run[1:] if header_line is run[0] else run
 
     columns = _data_columns(data_lines)
     if len(columns) < 2:

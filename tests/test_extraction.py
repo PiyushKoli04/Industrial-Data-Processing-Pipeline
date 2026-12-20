@@ -236,6 +236,132 @@ def test_extract_page_excludes_table_text_from_fields():
     assert {field.key for field in extraction.fields} == {"invoice_no"}
 
 
+def column_layout_invoice_words() -> list[Word]:
+    """A letterhead, two-column party block, line-item table and summary.
+
+    The coordinates mirror a real 300 DPI PDF page where the invoice heading
+    and invoice number share a baseline, FROM/BILL TO are side-by-side
+    columns, and the summary amounts sit in a separate right column.
+    """
+    return [
+        word("INVOICE", 51, 58, 96, height=22),
+        word("Invoice", 428, 57, 35, height=12),
+        word("#:", 465, 57, 9, height=12),
+        word("INV-2026-0418", 476, 57, 67, height=12),
+        word("Date:", 429, 72, 25, height=10),
+        word("December", 456, 72, 46, height=10),
+        word("16,", 506, 72, 14, height=10),
+        word("2026", 522, 72, 22, height=10),
+        word("FROM", 52, 113, 28, height=10),
+        word("BILL", 298, 113, 21, height=10),
+        word("TO", 322, 113, 13, height=10),
+        word("Northstar", 51, 135, 48, height=11),
+        word("Design", 102, 135, 29, height=11),
+        word("Studio", 134, 135, 34, height=11),
+        word("Harborview", 298, 135, 52, height=11),
+        word("Retail", 352, 135, 26, height=11),
+        word("Group", 381, 135, 26, height=11),
+        word("412", 51, 151, 18, height=11),
+        word("Mercer", 72, 151, 30, height=11),
+        word("Street,", 105, 151, 30, height=11),
+        word("Suite", 138, 151, 25, height=11),
+        word("3B", 166, 151, 12, height=11),
+        word("880", 298, 151, 18, height=11),
+        word("Waterfront", 319, 151, 44, height=11),
+        word("Avenue", 366, 151, 34, height=11),
+        word("billing@northstardesign.example", 51, 167, 150, height=10),
+        word("accounts@harborviewretail.example", 298, 167, 152, height=10),
+        word("Description", 56, 206, 55, height=10),
+        word("Qty", 375, 206, 17, height=10),
+        word("Price", 441, 206, 25, height=10),
+        word("Total", 517, 206, 23, height=10),
+        word("Brand", 56, 236, 25, height=10),
+        word("Identity", 84, 236, 35, height=10),
+        word("&", 122, 236, 6, height=10),
+        word("Style", 134, 236, 20, height=10),
+        word("Guide", 158, 236, 28, height=10),
+        word("1", 386, 236, 5, height=10),
+        word("$1,200.00", 419, 236, 47, height=10),
+        word("$1,200.00", 493, 236, 47, height=10),
+        word("Website", 56, 268, 29, height=10),
+        word("UI", 88, 268, 12, height=10),
+        word("Wireframes", 103, 268, 49, height=10),
+        word("(5", 155, 268, 10, height=10),
+        word("Pages)", 168, 268, 28, height=10),
+        word("5", 386, 268, 5, height=10),
+        word("$150.00", 428, 268, 39, height=10),
+        word("$750.00", 502, 268, 38, height=10),
+        word("Print", 56, 299, 17, height=10),
+        word("Collateral", 76, 299, 43, height=10),
+        word("&", 122, 299, 6, height=10),
+        word("Packaging", 134, 299, 46, height=10),
+        word("Mockups", 183, 299, 35, height=10),
+        word("2", 386, 299, 5, height=10),
+        word("$225.00", 428, 299, 39, height=10),
+        word("$450.00", 502, 299, 38, height=10),
+        word("Summary", 327, 338, 44, height=10),
+        word("Subtotal", 327, 361, 38, height=10),
+        word("$2,400.00", 493, 361, 47, height=10),
+        word("Tax", 327, 388, 15, height=10),
+        word("(10%)", 345, 388, 28, height=10),
+        word("$240.00", 494, 388, 42, height=10),
+        word("Total", 327, 418, 22, height=10),
+        word("Due", 351, 418, 18, height=10),
+        word("$2,640.00", 487, 418, 47, height=10),
+        word("Payment", 51, 464, 32, height=10),
+        word("Note:", 86, 464, 24, height=10),
+        word("Please", 113, 464, 28, height=10),
+        word("make", 144, 464, 20, height=10),
+        word("payment", 167, 464, 35, height=10),
+        word("within", 205, 464, 28, height=10),
+        word("30", 236, 464, 10, height=10),
+        word("days.", 249, 464, 20, height=10),
+        word("Reference", 272, 464, 40, height=10),
+        word("Invoice", 315, 464, 29, height=10),
+        word("INV-2026-0418.", 347, 464, 68, height=10),
+    ]
+
+
+def test_column_layout_invoice_extracts_fields_and_line_items():
+    words = column_layout_invoice_words()
+    tables = detect_tables(None, words, 1)
+    assert len(tables) == 1
+    table = tables[0]
+    assert table.headers == ["Item", "Quantity", "Price", "Total"]
+    assert [[cell.text for cell in row.cells] for row in table.rows] == [
+        ["Brand Identity & Style Guide", "1", "$1,200.00", "$1,200.00"],
+        ["Website UI Wireframes (5 Pages)", "5", "$150.00", "$750.00"],
+        ["Print Collateral & Packaging Mockups", "2", "$225.00", "$450.00"],
+    ]
+
+    extraction = extract_page(None, words, 1)
+    fields = {field.key: field for field in extraction.fields}
+    assert fields["invoice_no"].value == "INV-2026-0418"
+    assert fields["invoice_date"].value == "2026-12-16"
+    assert fields["subtotal"].value == 2400.0
+    assert fields["tax"].value == 240.0
+    assert fields["total"].value == 2640.0
+    assert fields["vendor_name"].value == "Northstar Design Studio"
+    assert fields["customer_name"].value == "Harborview Retail Group"
+    assert fields["email"].value == "billing@northstardesign.example"
+    for key in ("subtotal", "tax", "total"):
+        assert "unparsed" not in fields[key].flags
+    assert "below_label" in fields["customer_name"].flags
+    assert "below_label" in fields["vendor_name"].flags
+
+
+def test_pattern_fallback_trims_sentence_punctuation():
+    words = [
+        word("Payment", 40, 40, 56),
+        word("Reference", 100, 40, 72),
+        word("Invoice", 176, 40, 56),
+        word("INV-2026-0418.", 236, 40, 96),
+    ]
+    fields = {field.key: field for field in extract_fields(words, 1)}
+    assert fields["invoice_no"].value == "INV-2026-0418"
+    assert fields["invoice_no"].raw_value == "INV-2026-0418"
+
+
 def test_schema_builder_keeps_identifiers_text_and_infers_types():
     from tests.phase2_fixtures import make_result
 
