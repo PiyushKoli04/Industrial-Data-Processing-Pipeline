@@ -1,6 +1,24 @@
 from __future__ import annotations
 
+from db import get_db
 from tests.phase2_fixtures import make_result, seed_result
+
+
+def test_home_cards_show_detected_document_type(client, app):
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            "UPDATE jobs SET document_type = ?, document_type_confidence = ? WHERE id = ?",
+            ("invoice", 0.7917, "a" * 32),
+        )
+        db.commit()
+
+    response = client.get("/")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Detected document type" in html
+    assert "Invoice" in html
+    assert "79%" in html
 
 
 def test_home_page(client):
@@ -85,7 +103,10 @@ def test_job_detail_links_to_review_when_result_exists(client, app):
     seed_result(app, result)
     response = client.get(f"/jobs/{result.job_id}")
     assert response.status_code == 200
-    assert f"/jobs/{result.job_id}/review" in response.get_data(as_text=True)
+    html = response.get_data(as_text=True)
+    assert f"/jobs/{result.job_id}/review" in html
+    assert "Document type" in html
+    assert "Detected document type" in html
 
 
 def test_page_not_found(client):

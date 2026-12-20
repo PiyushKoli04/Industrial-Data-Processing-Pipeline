@@ -485,6 +485,13 @@
   font-weight: 500;
 }
 
+.job-type-chip {
+  min-height: 24px;
+  margin-top: 7px;
+  padding: 3px 9px;
+  font-size: 10px;
+}
+
 .job-card:first-child .job-card__copy h3 {
   font-size: clamp(1.05rem, 1.7vw, 1.32rem);
 }
@@ -2557,6 +2564,216 @@
   line-height: 1.5;
 }
 
+.imputation-panel {
+  margin-bottom: 16px;
+}
+
+.imputation-panel[hidden] {
+  display: none;
+}
+
+.imputation-intro {
+  margin-top: 4px;
+  max-width: 64ch;
+}
+
+.imputation-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.imputation-group {
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--bg);
+}
+
+.imputation-group__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.imputation-group__titles h3 {
+  margin: 2px 0 0;
+  font-size: 15px;
+}
+
+.imputation-group__meta {
+  margin: 4px 0 0;
+  color: var(--ink-55);
+  font-size: 11px;
+}
+
+.imputation-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.imputation-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--white);
+  font-size: 11px;
+}
+
+.imputation-stat__label {
+  color: var(--ink-55);
+  text-transform: capitalize;
+}
+
+.imputation-stat__value {
+  font-weight: 650;
+}
+
+.imputation-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.imputation-entry {
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(180px, 230px) minmax(110px, 150px);
+  gap: 8px 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--white);
+}
+
+.imputation-entry__target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.imputation-row-chip {
+  display: inline-flex;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--lilac-soft);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.imputation-current {
+  color: var(--ink-35);
+  font-size: 11px;
+}
+
+.imputation-select,
+.imputation-manual {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.imputation-select:focus,
+.imputation-manual:focus {
+  outline: 2px solid var(--lilac);
+  outline-offset: 1px;
+  background: var(--white);
+}
+
+.imputation-manual:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.imputation-reason {
+  grid-column: 2 / -1;
+  margin: 0;
+  color: var(--ink-55);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.imputation-reason:empty {
+  display: none;
+}
+
+.imputation-group__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.imputation-actions {
+  margin-top: 0;
+}
+
+.imputation-applied {
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--mint-soft);
+}
+
+.imputation-applied h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.imputation-applied__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.imputation-applied__list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.imputation-source {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.imputation-source--ai {
+  background: var(--lilac-soft);
+  color: var(--ink-70);
+}
+
+.imputation-source--manual {
+  background: var(--orange-soft);
+  color: var(--ink-70);
+}
+
+.field-input.is-imputed,
+.review-table input.is-imputed {
+  border-color: var(--lilac);
+  background: var(--lilac-soft);
+}
+
 @media (max-width: 980px) {
   .review-layout {
     grid-template-columns: 1fr;
@@ -2602,5 +2819,13 @@
 
   .form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .imputation-entry {
+    grid-template-columns: 1fr;
+  }
+
+  .imputation-reason {
+    grid-column: 1;
   }
 }

@@ -83,11 +83,11 @@
       if (modeTitle) modeTitle.textContent = online ? "Connected" : "Standard";
       if (modeCopy) {
         modeCopy.textContent = online
-          ? "Files are sent to the connected service only after you tick the consent box on each upload. Results use the same result format as Standard mode."
-          : "Documents are processed inside the app. Nothing is uploaded. Switch to Connected mode only if a service is configured and you are ready to consent to each upload.";
+          ? "Files are sent to the connected service for processing. Results use the same result format as Standard mode."
+          : "Documents are processed inside the app. Nothing is uploaded. Switch to Connected mode if a service is configured and you want faster extraction.";
       }
       if (modeBadge) {
-        modeBadge.innerHTML = `<span class="status-dot" aria-hidden="true"></span> ${online ? "Connected · consent required" : "Standard by default"}`;
+        modeBadge.innerHTML = `<span class="status-dot" aria-hidden="true"></span> ${online ? "Connected · ready" : "Standard by default"}`;
       }
       modeButtons.forEach((option) => {
         const active = option.getAttribute("data-mode-choice") === mode;
@@ -96,8 +96,8 @@
       });
       restoreModeButtons();
       if (modeCard) modeCard.setAttribute("data-processing-mode", mode);
-      if (modeStatus) modeStatus.textContent = `Saved. ${online ? "Each upload now asks for consent." : "No documents will be uploaded."}`;
-      showToast(online ? "Connected mode enabled. Consent is required for every upload." : "Standard mode enabled.");
+      if (modeStatus) modeStatus.textContent = `Saved. ${online ? "Uploads will be processed by the connected service." : "No documents will be uploaded."}`;
+      showToast(online ? "Connected mode enabled." : "Standard mode enabled.");
       window.setTimeout(() => window.location.reload(), 700);
     } catch (error) {
       restoreModeButtons();

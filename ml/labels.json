@@ -1,0 +1,38 @@
+{
+  "labels": [
+    "invoice",
+    "receipt",
+    "application_form",
+    "identity_document",
+    "certificate",
+    "financial_statement",
+    "inspection_report",
+    "other_unknown"
+  ],
+  "aliases": {
+    "tax_invoice": "invoice",
+    "sales_invoice": "invoice",
+    "sales_receipt": "receipt",
+    "form": "application_form",
+    "application": "application_form",
+    "id": "identity_document",
+    "id_document": "identity_document",
+    "bank_statement": "financial_statement",
+    "inspection": "inspection_report",
+    "evaluation_sheet": "other_unknown",
+    "marksheet": "other_unknown",
+    "prescription": "other_unknown",
+    "unknown": "other_unknown",
+    "other": "other_unknown"
+  },
+  "rules_mapping": {
+    "invoice": "invoice",
+    "receipt": "receipt",
+    "form": "application_form",
+    "evaluation_sheet": "other_unknown",
+    "prescription": "other_unknown",
+    "financial_statement": "financial_statement",
+    "data_table": "other_unknown",
+    "unknown": "other_unknown"
+  }
+}

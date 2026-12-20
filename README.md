@@ -1,6 +1,6 @@
 # DocuSheet — Document to Excel
 
-offline-first document processing app. This repository currently contains **Phase 2 complete**, **Phase 3 code-complete**, **Phase 4 code-complete** and **Phase 5 code-complete**: the versioned contracts, local ingestion → preprocessing → OCR pipeline, field/table extraction, review workspace, schema editing, validation, XLSX export, reusable templates, a deterministic document-type rules baseline, per-type extraction profiles, template matching, a labelling workflow, an evaluation harness, a gated classifier training path, offline-first AI schema suggestions with mandatory approval, and an opt-in online processing mode with explicit per-upload consent and offline fallback.
+offline-first document processing app. This repository currently contains **Phase 2 complete**, **Phase 3 code-complete**, **Phase 4 code-complete** and **Phase 5 code-complete**: the versioned contracts, local ingestion → preprocessing → OCR pipeline, field/table extraction, review workspace, schema editing, validation, XLSX export, reusable templates, a deterministic document-type rules baseline, per-type extraction profiles, template matching, a labelling workflow, an evaluation harness, a gated classifier training path, offline-first AI schema suggestions with mandatory approval, and an opt-in online processing mode with offline fallback.
 
 Statistical classification is intentionally not trained yet. The labelled dataset has fewer than the required 30 verified samples per content type, so every class is reported as unsupported, the training script refuses to run, and no F1 target is claimed as met.
 
@@ -25,6 +25,7 @@ Schema suggestions use deterministic offline rules by default. A local OpenAI-co
 - Suggested output schema and a review workspace with editable fields, table cells and source highlighting
 - Schema editor for sheet names, record modes, column order, types, sources, constants and required flags
 - Type validation for text, integer, decimal, date and boolean values; duplicate and low-confidence warnings
+- Missing numeric value detection for fields and table columns with user-approved fills: manual entry, AI-recommended, mean, median, mode, linear interpolation, previous value or next value; provenance is stored per fill and exported on a `Filled Values` sheet
 - Formatted XLSX export with typed cells, freeze panes, autofilters, source columns and a `Review Required` sheet
 - Named template create/list/load/delete, stored locally in SQLite
 - `GET /api/jobs` with date filter and search; Stats counts from the jobs table
@@ -41,7 +42,7 @@ Schema suggestions use deterministic offline rules by default. A local OpenAI-co
 
 **Working**
 
-- Deterministic rules baseline for `receipt`, `invoice`, `evaluation_sheet`, `prescription`, `form` and `unknown`
+- Deterministic rules baseline for `receipt`, `invoice`, `evaluation_sheet`, `prescription`, `form`, `financial_statement`, `data_table` and `unknown`
 - Keyword plus table-header signals; conflicting or low-confidence documents are gated to `unknown`
 - Document-type badge on the job and review pages, including confidence for known types
 - Per-type extraction profiles keep the fields that matter for the detected type; `unknown` keeps every extracted field for manual mapping
@@ -106,7 +107,7 @@ Phase 4 acceptance target remains pending until the labels are verified.
 - FastAPI service with `POST /v1/process` and authenticated `GET /v1/health`, bearer-token auth using a constant-time comparison, and no unauthenticated processing route
 - The remote service reuses `OfflineAdapter`, so offline and online results share the same contract and extraction behaviour
 - Processing mode is persisted in SQLite and switchable in Settings; `APP_MODE` is only the initial default
-- Online uploads require a per-upload consent checkbox; the server rejects online uploads without it and records `consent_at`
+- Online uploads are accepted without a per-upload consent step; existing `consent_at` values from older jobs remain stored
 - A remote failure leaves the job `failed` with `fallback_available=1`; the user must explicitly request offline fallback, which requeues the stored upload locally
 - Remote retention defaults to `0`, deleting each upload immediately after processing; a positive window keeps only the source upload and is swept
 - Remote logs exclude document names, contents, tokens and results; the service exposes no docs/OpenAPI routes and sends no-store headers
@@ -124,6 +125,72 @@ included. See [docs/online_mode.md](docs/online_mode.md).
 - Online jobs cannot show source page previews; the shared contract carries text, words, fields and tables only.
 - The remote service does not queue or persist results; the local app remains the system of record.
 - TLS and certificate management are the operator's responsibility at the deployment target.
+
+## Optional ML analysis layer
+
+The ML layer is additive and disabled by default. It does not change
+`DocumentResult`, re-run OCR, or alter the existing extraction pipeline.
+
+- **Models:** LayoutLMv3 consumes OCR words plus normalized bounding boxes
+  (0–1000 per page); BERT consumes OCR text only. Both are optional wrappers in
+  `ml/models/` and import `torch`/`transformers` lazily.
+- **Not fine-tuned by default:** no checkpoint is bundled, so models report
+  `not_fine_tuned` and return `null` predictions. The deterministic rules
+  baseline is still used and `manual_review_required` stays `true`. A checkpoint
+  is accepted only if its `id2label` map covers the canonical taxonomy; a base
+  encoder with `LABEL_0`-style labels is rejected instead of being reported as
+  a classifier.
+- **Canonical taxonomy:** `invoice`, `receipt`, `application_form`,
+  `identity_document`, `certificate`, `financial_statement`,
+  `inspection_report`, `other_unknown`. Existing rules labels map through
+  `ml/labels.json` (`form` → `application_form`; `financial_statement` stays
+  `financial_statement`; `evaluation_sheet`, `prescription`, `data_table` and
+  `unknown` → `other_unknown`).
+- **Missing-field detection:** `ml/field_schemas.json` defines required and
+  optional fields per document type. Existing extraction keys are reused via
+  aliases (`invoice_no` → `invoice_number`). Statuses distinguish `missing`,
+  `incorrectly_extracted`, `invalid_format`, `low_confidence` and `optional`.
+- **Correction suggestions:** candidates are searched in extracted fields, OCR
+  context on all pages and explicitly verified database records. Every
+  suggestion includes the original value, suggested value, reason, source,
+  confidence and `approval_status: pending`. Nothing is invented or applied
+  automatically.
+- **Page limits:** both encoders use `ML_MAX_TOKENS` (512 by default). Multi-page
+  documents are chunked per page and aggregated; a page longer than the token
+  limit is truncated and a warning is logged.
+- **On-demand analysis:** `POST /api/jobs/<id>/analysis` calls the ML service
+  and writes `data/results/<id>.analysis.json`; `GET` reads that sidecar. It is
+  never triggered automatically after OCR.
+
+Run the standalone FastAPI service locally (CPU, or CUDA with `ML_DEVICE=cuda`):
+
+```bash
+pip install -r requirements-ml.txt
+python -m ml_service
+```
+
+Then enable the sidecar in `.env`:
+
+```dotenv
+ML_ENABLED=true
+ML_SERVICE_URL=http://127.0.0.1:8100
+ML_SERVICE_TOKEN=
+ML_TIMEOUT=120
+```
+
+Checkpoints and thresholds are configured with `ML_LAYOUTLMV3_CHECKPOINT`,
+`ML_BERT_CHECKPOINT`, `ML_CONFIDENCE_THRESHOLD`,
+`ML_FIELD_CONFIDENCE_THRESHOLD`, `ML_RULES_CONFIDENCE_THRESHOLD`,
+`ML_CLASSIFY_MAX_PAGES`, `ML_MAX_TOKENS` and `ML_MAX_CONCURRENCY`. Verified
+records can be used as a correction source with `ML_VERIFIED_RECORDS=true`
+(and `ML_VERIFIED_DB_PATH` when the service runs in another directory). The
+Render free tier (512 MB) cannot run model inference; keep ML analysis local.
+
+The service exposes `POST /v1/analyze` (requires `Authorization: Bearer
+<ML_SERVICE_TOKEN>` when a token is configured) and `GET /health`. Models are
+loaded once at startup, inference timing and failures are logged without
+document text, and responses are validated by the `DocumentAnalysis` Pydantic
+schema.
 
 ## Deploy on Render
 
@@ -210,6 +277,7 @@ python scripts/train_classifier.py
 - Phase 2 tests cover field and table extraction, schema generation, document/page mapping, validation, XLSX cell types and formats, review/schema APIs, exports, template CRUD and an embedded-PDF pipeline that runs ingestion → extraction → validation → workbook.
 - Phase 3 tests cover type rules, unknown gating, per-type profiles, template matching, label-file validation, support counts, the classifier gate and the classification/field/text/table metric calculations.
 - Phase 4 tests cover summary privacy, rules fallback, invalid JSON and one-retry behaviour, invented fields/constants/duplicate sources, hosted-disabled safety, sidecar storage, approval gating, export `409`/`200`, edited-vs-as-is metadata and the offline suggestion → approval → XLSX path.
+- ML tests cover LayoutLMv3 word/box inputs, BERT text-only inputs, agreement/disagreement, low confidence, not-fine-tuned and unavailable modes, multi-page aggregation, every missing-field status, correction candidates from OCR context and verified records, and the FastAPI/sidecar/verified-record endpoints using mocked model outputs (no real inference).
 
 ## API
 
@@ -221,9 +289,16 @@ python scripts/train_classifier.py
 | `GET` | `/api/jobs/<id>/result` | Versioned `DocumentResult` JSON |
 | `GET` | `/api/jobs/<id>/pages/<n>` | Rendered page PNG (`?thumb=1` for thumbnail) |
 | `PUT` | `/api/jobs/<id>/records` | Save corrected field and table-cell values |
-| `GET` | `/api/jobs/<id>/validate` | Validate the approved schema and return preview rows, the pending suggestion and `schema_status` |
+| `GET` | `/api/jobs/<id>/validate` | Validate the approved schema and return preview rows, the pending suggestion, `schema_status`, `missing_values` and `imputations` |
+| `GET` | `/api/jobs/<id>/imputation` | List detected missing numeric values with per-cell suggestions (mean, median, mode, interpolation, adjacent fills) and applied fills |
+| `POST` | `/api/jobs/<id>/imputation` | Apply user-approved manual or statistical fills to missing numeric values; stores provenance in `data/results/<id>.imputations.json` |
 | `POST` | `/api/jobs/<id>/schema` | Approve/save the output schema; records suggestion approval metadata |
 | `GET` | `/api/jobs/<id>/export.xlsx` | Download the generated workbook; returns `409` until a schema is approved |
+| `GET` | `/api/jobs/<id>/analysis` | Read the on-demand ML analysis sidecar |
+| `POST` | `/api/jobs/<id>/analysis` | Run on-demand ML analysis through the configured ML service |
+| `GET` | `/api/verified-records` | List verified field values used as a correction source |
+| `POST` | `/api/verified-records` | Add an explicitly verified field value |
+| `DELETE` | `/api/verified-records/<id>` | Delete a verified field value |
 | `GET` | `/api/jobs/<id>/templates/match` | Rank saved templates against the result's fields and tables |
 | `GET` | `/api/templates` | List saved schema templates |
 | `POST` | `/api/templates` | Save a named schema template |
@@ -240,7 +315,8 @@ Uploaded source files live under `data/uploads/<job_id>/`, page images under `da
 - The environment has Python 3.10.11; the implementation plan suggested 3.11+. The code is compatible with 3.10.
 - All generated fonts, icons, CSS and JavaScript are bundled locally. Runtime network requests are off by default: rules suggestions, type detection and OCR run offline, and a local/hosted model is used only when explicitly configured.
 - LiteParse/OCRia-nano runs locally after the one-time model pull. The weights are not distributed with this repository and remain under the model's own license in the LiteParse model cache.
-- `DocumentResult` contract v1 is unchanged. The existing `document_type` object is now populated by the rules baseline. Page-level OCR metadata (engine, PSM, skew angle, preprocessing steps) and the unapproved schema suggestion live in sidecar `*.meta.json` / `*.suggestion.json` files so the versioned contract remains strict.
+- `DocumentResult` contract v1 is unchanged. The existing `document_type` object is now populated by the rules baseline. Page-level OCR metadata (engine, PSM, skew angle, preprocessing steps), the unapproved schema suggestion and numeric fill provenance live in sidecar `*.meta.json` / `*.suggestion.json` / `*.imputations.json` files so the versioned contract remains strict.
+- Missing numeric values are never filled silently. The review page lists blanks in numeric fields and numeric table columns, lets the user choose manual entry or a generated estimate per cell, and only writes values after an explicit apply request. Manually changing a filled value later removes its stale provenance marker.
 - Extracted fields and tables are written into `PageResult`; the **approved** Excel structure lives in `DocumentResult.proposed_schema`. Suggestions are separate sidecar records and cannot be exported until the user saves the schema.
 - Per-type profiles filter extracted fields after classification. `unknown` keeps everything so manual schema mode has the full result. Profiles are declared in `services/profiles.py`.
 - Saved templates are scored by source coverage in `services/template_matching.py`. Matching is a suggestion; the user still chooses a template and saves the schema.

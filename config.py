@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     hosted_llm_timeout: int = 45
 
     # Phase 5 online mode. The remote adapter is used only when the persisted
-    # processing mode is online and the user has consented to this upload.
+    # processing mode is online.
     remote_service_url: str = ""
     remote_service_token: str = ""
     remote_timeout: int = 120
@@ -59,6 +59,14 @@ class Settings(BaseSettings):
     remote_max_upload_mb: int = 50
     remote_retention_hours: float = 0.0
     remote_verify_tls: bool = True
+
+    # Optional ML analysis sidecar. Disabled by default so the core OCR and
+    # extraction pipeline is unaffected when the ML service is not running.
+    ml_enabled: bool = False
+    ml_service_url: str = ""
+    ml_service_token: str = ""
+    ml_timeout: int = 120
+    ml_verified_records: bool = False
 
 
 def load_settings() -> Settings:

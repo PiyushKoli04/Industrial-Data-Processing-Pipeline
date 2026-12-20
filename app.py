@@ -62,6 +62,11 @@ def create_app(test_config: dict | None = None) -> Flask:
         REMOTE_MAX_UPLOAD_MB=settings.remote_max_upload_mb,
         REMOTE_RETENTION_HOURS=settings.remote_retention_hours,
         REMOTE_VERIFY_TLS=settings.remote_verify_tls,
+        ML_ENABLED=settings.ml_enabled,
+        ML_SERVICE_URL=settings.ml_service_url,
+        ML_SERVICE_TOKEN=settings.ml_service_token,
+        ML_TIMEOUT=settings.ml_timeout,
+        ML_VERIFIED_RECORDS=settings.ml_verified_records,
     )
     if test_config:
         app.config.update(test_config)

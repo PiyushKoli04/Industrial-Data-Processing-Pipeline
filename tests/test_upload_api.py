@@ -29,6 +29,9 @@ def test_upload_digital_pdf_creates_review_job(client):
     assert job["status"] == "review"
     assert job["pages"] == 2
     assert job["href"] == f"/jobs/{job['id']}"
+    assert job["document_type"] == "invoice"
+    assert job["document_type_label"] == "Invoice"
+    assert job["document_type_is_unknown"] is False
 
     status = client.get(f"/api/jobs/{job['id']}").get_json()
     assert status["status"] == "review"

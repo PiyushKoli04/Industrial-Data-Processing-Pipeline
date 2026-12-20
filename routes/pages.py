@@ -54,6 +54,12 @@ def _week_days() -> list[dict[str, object]]:
 @bp.get("/")
 def home():
     jobs = list_jobs(limit=50)
+    for job in jobs:
+        job["doc_type"] = (
+            document_type_meta(job["document_type"], job.get("document_type_confidence"))
+            if job.get("document_type")
+            else None
+        )
     return render_template(
         "index.html",
         jobs=jobs,
@@ -203,7 +209,7 @@ def job_detail(job_id: str):
             else "This document is waiting for the worker. This page updates automatically."
         ),
         "processing": (
-            "The consented upload is being processed by the connected service. "
+            "The upload is being processed by the connected service. "
             "This page updates automatically."
             if mode == "online"
             else "Pages are being read and text is being extracted. "

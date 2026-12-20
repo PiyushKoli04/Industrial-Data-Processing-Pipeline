@@ -18,6 +18,12 @@ DOCUMENT_TYPE_META: dict[str, dict[str, str]] = {
     "form": {"label": "Form", "tone": "lilac", "icon": "file"},
     "evaluation_sheet": {"label": "Evaluation sheet", "tone": "orange", "icon": "grid"},
     "prescription": {"label": "Prescription", "tone": "rose", "icon": "activity"},
+    "financial_statement": {
+        "label": "Financial statement",
+        "tone": "mint",
+        "icon": "stats",
+    },
+    "data_table": {"label": "Data table", "tone": "lilac", "icon": "grid"},
     "unknown": {"label": "Unknown type", "tone": "slate", "icon": "search"},
 }
 
@@ -80,6 +86,12 @@ def job_to_dict(job: dict[str, Any]) -> dict[str, Any]:
     mode = str(job.get("processing_mode") or "offline").strip().lower()
     if mode not in {"offline", "online"}:
         mode = "offline"
+    raw_type = job.get("document_type")
+    type_meta = (
+        document_type_meta(raw_type, job.get("document_type_confidence"))
+        if raw_type
+        else None
+    )
     return {
         "id": job["id"],
         "file_name": job["file_name"],
@@ -100,5 +112,16 @@ def job_to_dict(job: dict[str, Any]) -> dict[str, Any]:
         "mode_label": processing_mode_label(mode),
         "fallback_available": bool(job.get("fallback_available")),
         "consent_at": job.get("consent_at"),
+        "document_type": raw_type,
+        "document_type_confidence": job.get("document_type_confidence"),
+        "document_type_label": type_meta["label"] if type_meta else None,
+        "document_type_tone": type_meta["tone"] if type_meta else None,
+        "document_type_icon": type_meta["icon"] if type_meta else None,
+        "document_type_confidence_pct": (
+            type_meta["confidence_pct"] if type_meta else None
+        ),
+        "document_type_is_unknown": (
+            bool(type_meta["is_unknown"]) if type_meta else False
+        ),
         "href": f"/jobs/{job['id']}",
     }

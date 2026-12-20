@@ -275,6 +275,18 @@
     </section>
   {% endif %}
 
+  <section class="panel imputation-panel" data-imputation-panel aria-labelledby="imputation-title" hidden>
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Numeric check</p>
+        <h2 id="imputation-title">Missing numeric values</h2>
+        <p class="muted imputation-intro">Choose a value for each blank number. Nothing is filled until you apply it.</p>
+      </div>
+      <span class="section-meta" data-imputation-count></span>
+    </div>
+    <div class="imputation-body" data-imputation-body></div>
+  </section>
+
   <section class="panel schema-panel" aria-labelledby="schema-title">
     <div class="section-head schema-panel__head">
       <div>

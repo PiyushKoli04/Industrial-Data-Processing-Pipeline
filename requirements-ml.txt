@@ -1,0 +1,10 @@
+-r requirements.txt
+
+# Optional ML analysis layer. The base Flask app and its tests do not need
+# these packages; the ML wrappers import them lazily.
+#
+# On Windows/Linux with an NVIDIA GPU, install the CUDA build of PyTorch first
+# (see https://pytorch.org/get-started/locally/), then run:
+#   pip install -r requirements-ml.txt
+torch>=2.2
+transformers>=4.40,<6

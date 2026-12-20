@@ -17,7 +17,18 @@ from db import create_job, get_db, get_job, list_jobs, update_job
 from schemas import DocumentResult, OutputSchema
 from services.excel_generator import export_workbook
 from services.formatting import job_to_dict
+from services.imputation import (
+    ImputationError,
+    apply_fills,
+    detect_missing_numeric_values,
+    load_imputations,
+    merge_imputations,
+    prune_stale_imputations,
+    write_imputations,
+)
 from services.ingestion import IngestionError, validate_document_file
+from services.ml_analysis import load_analysis, write_analysis
+from services.ml_client import MLAnalysisClientError, analyze_result
 from services.ocr import find_tesseract, ocria_model_status
 from services.processing_mode import (
     current_processing_mode,
@@ -49,6 +60,13 @@ from services.templates_store import (
     save_schema_template,
 )
 from services.validation import CoercionError, normalise_field_value, validate_result
+from services.verified_records import (
+    VerifiedRecordDuplicate,
+    VerifiedRecordError,
+    create_verified_record,
+    delete_verified_record,
+    list_verified_records,
+)
 
 bp = Blueprint("api", __name__, url_prefix="/api")
 
@@ -423,7 +441,7 @@ def _job_stage(job: dict) -> str:
         progress = int(job.get("progress") or 0)
         if mode == "online":
             if progress < 20:
-                return "Preparing the consented upload"
+                return "Preparing the upload"
             if progress < 90:
                 return "Waiting for the connected service"
             return "Saving the result"
@@ -510,6 +528,22 @@ def _suggestion_payload(result: DocumentResult) -> dict | None:
     return record.model_dump(mode="json", by_alias=True)
 
 
+def _current_imputations(result: DocumentResult) -> list[dict]:
+    data_dir = current_app.config["DATA_DIR"]
+    records = load_imputations(data_dir, result.job_id)
+    pruned = prune_stale_imputations(result, records)
+    if len(pruned) != len(records):
+        write_imputations(data_dir, result.job_id, pruned)
+    return pruned
+
+
+def _imputation_payload(result: DocumentResult) -> dict:
+    return {
+        "missing_values": detect_missing_numeric_values(result),
+        "imputations": _current_imputations(result),
+    }
+
+
 def _validation_payload(
     result: DocumentResult,
     schema: OutputSchema | None,
@@ -538,6 +572,7 @@ def _validation_payload(
             "warnings": 0,
             "review_required": bool(available_fields or available_tables),
         },
+        **_imputation_payload(result),
     }
     if schema is None:
         return payload
@@ -609,14 +644,18 @@ def update_records(job_id: str):
                 raise ValueError(f"Field '{key}' was not found on page {page_number}.")
             raw = edit.get("value")
             if raw is None or str(raw).strip() == "":
-                field_value.value = None
+                new_value = None
             else:
                 try:
-                    field_value.value = normalise_field_value(raw, field_value.data_type)
+                    new_value = normalise_field_value(raw, field_value.data_type)
                 except CoercionError:
-                    field_value.value = str(raw).strip()
-            if "manually_edited" not in field_value.flags:
-                field_value.flags.append("manually_edited")
+                    new_value = str(raw).strip()
+            if new_value != field_value.value:
+                field_value.value = new_value
+                if "manually_edited" not in field_value.flags:
+                    field_value.flags.append("manually_edited")
+                if "imputed" in field_value.flags:
+                    field_value.flags.remove("imputed")
 
         for edit in cell_edits:
             if not isinstance(edit, dict):
@@ -638,9 +677,63 @@ def update_records(job_id: str):
         return _json_error(str(exc))
 
     write_result(current_app.config["DATA_DIR"], job, result)
+    data_dir = current_app.config["DATA_DIR"]
+    pruned = prune_stale_imputations(result, load_imputations(data_dir, job_id))
+    write_imputations(data_dir, job_id, pruned)
     if job["status"] in {"review", "exported"}:
         update_job(job_id, status="review")
     return jsonify(_validation_payload(result, result.proposed_schema))
+
+
+@bp.get("/jobs/<job_id>/imputation")
+def get_job_imputation(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    result = _load_document(job)
+    if result is None:
+        return _json_error("The extracted result is not available.", 409)
+    return jsonify({"job_id": job_id, **_imputation_payload(result)})
+
+
+@bp.post("/jobs/<job_id>/imputation")
+def apply_job_imputation(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    if job["status"] in {"queued", "processing"}:
+        return _json_error("This job is still processing.", 409)
+
+    result = _load_document(job)
+    if result is None:
+        return _json_error("The extracted result is not available.", 409)
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _json_error("Send a JSON object with fills for missing values.")
+    fills = payload.get("fills")
+    if not isinstance(fills, list) or not fills:
+        return _json_error("Provide at least one fill for a missing numeric value.")
+
+    try:
+        applied = apply_fills(result, fills)
+    except ImputationError as exc:
+        return _json_error(str(exc))
+    if not applied:
+        return _json_error("No missing values were filled.")
+
+    data_dir = current_app.config["DATA_DIR"]
+    write_result(data_dir, job, result)
+    merged = merge_imputations(load_imputations(data_dir, job_id), applied)
+    write_imputations(
+        data_dir, job_id, prune_stale_imputations(result, merged)
+    )
+    if job["status"] in {"review", "exported"}:
+        update_job(job_id, status="review")
+
+    response_payload = _validation_payload(result, result.proposed_schema)
+    response_payload["applied"] = applied
+    return jsonify(response_payload)
 
 
 @bp.get("/jobs/<job_id>/validate")
@@ -706,6 +799,7 @@ def export_job(job_id: str):
         "records": report.records,
         "issues": report.issues,
         "summary": report.summary(),
+        "imputations": _current_imputations(result),
     }
     export_path = Path(current_app.config["PATHS"]["exports"]) / f"{job_id}.xlsx"
     try:
@@ -828,7 +922,6 @@ def upload_documents():
         )
 
     processing_mode = current_processing_mode()
-    consent_at = None
     if processing_mode == "online":
         remote = remote_configuration()
         if not remote["configured"]:
@@ -837,21 +930,6 @@ def upload_documents():
                 f"{remote['reason']} Switch to Standard mode in Settings.",
                 503,
             )
-        consent = str(request.form.get("consent") or "").strip().lower()
-        if consent not in {"1", "true", "yes", "on"}:
-            return (
-                jsonify(
-                    {
-                        "error": (
-                            "Connected processing needs your explicit consent "
-                            "before any upload."
-                        ),
-                        "consent_required": True,
-                    }
-                ),
-                400,
-            )
-        consent_at = datetime.now().isoformat(timespec="seconds")
 
     paths = current_app.config["PATHS"]
     max_bytes = int(current_app.config["MAX_UPLOAD_MB"]) * 1024 * 1024
@@ -906,7 +984,6 @@ def upload_documents():
                 extension,
                 stored_name=stored_name,
                 processing_mode=processing_mode,
-                consent_at=consent_at,
             )
             enqueue_job(app, job_id)
             current_job = get_job(job_id) or job
@@ -1060,4 +1137,101 @@ def job_page(job_id: str, page_number: int):
     )
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+@bp.get("/jobs/<job_id>/analysis")
+def job_analysis(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    analysis = load_analysis(current_app.config["DATA_DIR"], job_id)
+    if analysis is None:
+        return _json_error("No analysis is available for this job.", 404)
+    return jsonify(analysis.model_dump(mode="json"))
+
+
+@bp.post("/jobs/<job_id>/analysis")
+def run_job_analysis(job_id: str):
+    job = get_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    if not bool(current_app.config.get("ML_ENABLED")):
+        return _json_error("ML analysis is disabled.", 409)
+    result = load_result(current_app.config["DATA_DIR"], job)
+    if result is None:
+        return _json_error("The OCR result is not ready for analysis.", 409)
+
+    try:
+        analysis = analyze_result(
+            result,
+            service_url=str(current_app.config.get("ML_SERVICE_URL") or ""),
+            token=str(current_app.config.get("ML_SERVICE_TOKEN") or ""),
+            timeout=int(current_app.config.get("ML_TIMEOUT") or 120),
+        )
+    except MLAnalysisClientError as exc:
+        return _json_error(str(exc), 502)
+
+    try:
+        write_analysis(current_app.config["DATA_DIR"], job_id, analysis)
+    except UnsafePathError:
+        return _json_error("The analysis could not be saved.", 500)
+    return jsonify(analysis.model_dump(mode="json"))
+
+
+@bp.get("/verified-records")
+def verified_records_list():
+    document_type = (request.args.get("document_type") or "").strip() or None
+    field_key = (request.args.get("field_key") or "").strip() or None
+    try:
+        records = list_verified_records(
+            current_app.config["DATA_DIR"],
+            document_type=document_type,
+            field_key=field_key,
+        )
+    except VerifiedRecordError as exc:
+        return _json_error(str(exc), 400)
+    return jsonify({"records": [record.as_dict() for record in records]})
+
+
+@bp.post("/verified-records")
+def verified_records_create():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _json_error("A JSON object is required.", 400)
+    raw_value = payload.get("value")
+    if raw_value is None:
+        value = ""
+    elif isinstance(raw_value, str):
+        value = raw_value
+    elif isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool):
+        value = str(raw_value)
+    else:
+        return _json_error("The verified value must be text or a number.", 400)
+
+    try:
+        record = create_verified_record(
+            current_app.config["DATA_DIR"],
+            document_type=str(payload.get("document_type") or "").strip(),
+            field_key=str(payload.get("field_key") or "").strip(),
+            value=value,
+            source_job_id=payload.get("source_job_id"),
+            verified_by=payload.get("verified_by") or "local",
+            notes=payload.get("notes"),
+        )
+    except VerifiedRecordDuplicate as exc:
+        return _json_error(str(exc), 409)
+    except VerifiedRecordError as exc:
+        return _json_error(str(exc), 400)
+    return jsonify(record.as_dict()), 201
+
+
+@bp.delete("/verified-records/<record_id>")
+def verified_records_delete(record_id: str):
+    deleted = delete_verified_record(
+        current_app.config["DATA_DIR"],
+        record_id,
+    )
+    if not deleted:
+        return _json_error("Verified record not found.", 404)
+    return jsonify({"deleted": True})
 

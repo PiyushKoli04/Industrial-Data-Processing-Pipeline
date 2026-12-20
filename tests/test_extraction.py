@@ -184,6 +184,120 @@ def test_fallback_table_finds_header_above_subject_rows():
     ]
 
 
+def test_fallback_table_detects_split_header_and_sparse_rows():
+    words = [
+        word("Students", 9, 286, 155, height=40),
+        word("morhs", 241, 286, 100, height=40),
+        word("7ota", 473, 286, 81, height=40),
+        word("Fees", 680, 286, 76, height=40),
+        word("Obtained", 254, 335, 127, height=40),
+        word("mous", 502, 335, 82, height=40),
+        word("Rudva", 54, 412, 100, height=40),
+        word("300", 286, 412, 67, height=40),
+        word("600", 514, 412, 61, height=40),
+        word("10,000", 692, 412, 96, height=40),
+        word("Pigush", 60, 493, 108, height=40),
+        word("400", 290, 493, 62, height=40),
+        word("600", 514, 493, 57, height=40),
+        word("10,000", 688, 493, 94, height=40),
+        word("Sarthak", 76, 575, 111, height=40),
+        word("600", 515, 575, 59, height=40),
+        word("Sur59", 82, 649, 92, height=40),
+        word("600", 304, 649, 60, height=40),
+        word("10,000", 684, 649, 104, height=40),
+        word("Sanil", 77, 733, 68, height=40),
+        word("350", 311, 733, 70, height=40),
+        word("600", 527, 733, 57, height=40),
+    ]
+    tables = detect_tables(None, words, 1)
+    assert len(tables) == 1
+    table = tables[0]
+    assert table.headers == [
+        "Student",
+        "Marks Obtained",
+        "Total Marks",
+        "Fees",
+    ]
+    assert [[cell.text for cell in row.cells] for row in table.rows] == [
+        ["Rudva", "300", "600", "10,000"],
+        ["Pigush", "400", "600", "10,000"],
+        ["Sarthak", "", "600", ""],
+        ["Sur59", "600", "", "10,000"],
+        ["Sanil", "350", "600", ""],
+    ]
+
+
+def test_fallback_table_splits_merged_numeric_cells():
+    words = [
+        word("Fees", 1231, 41, 181, height=86),
+        word("of", 1066, 46, 66, height=105),
+        word("out", 933, 55, 91, height=107),
+        word("Marks", 517, 74, 173, height=76),
+        word("Students", 125, 76, 225, height=79),
+        word("mashs", 935, 136, 184, height=92),
+        word("Obtained", 563, 152, 214, height=71),
+        word("50010,000", 953, 265, 482, height=116),
+        word("Ram", 212, 295, 159, height=86),
+        word("300", 623, 295, 133, height=76),
+        word("10,000", 1240, 422, 184, height=107),
+        word("500", 968, 425, 123, height=106),
+        word("375", 626, 435, 133, height=86),
+        word("Sita", 239, 448, 155, height=76),
+        word("500", 939, 731, 146, height=91),
+        word("Rudra", 210, 751, 213, height=86),
+        word("10,000", 1216, 886, 249, height=106),
+        word("500", 976, 887, 140, height=81),
+        word("500", 631, 893, 133, height=76),
+        word("om", 239, 901, 141, height=76),
+    ]
+    tables = detect_tables(None, words, 1)
+    assert len(tables) == 1
+    table = tables[0]
+    assert table.headers == [
+        "Student",
+        "Marks Obtained",
+        "Total Marks",
+        "Fees",
+    ]
+    assert [[cell.text for cell in row.cells] for row in table.rows] == [
+        ["Ram", "300", "500", "10,000"],
+        ["Sita", "375", "500", "10,000"],
+        ["Rudra", "", "500", ""],
+        ["om", "500", "500", "10,000"],
+    ]
+
+
+def test_fallback_table_ignores_invoice_title_lines():
+    words = [
+        word("INVOICE", 40, 40, 120),
+        word("1042", 180, 40, 60),
+        word("Bluepeak", 40, 100, 100),
+        word("Supplies", 150, 100, 90),
+        word("Date", 40, 150, 50),
+        word("2026-12-04", 100, 150, 120),
+        word("Item", 40, 220, 45),
+        word("Quantity", 180, 220, 80),
+        word("Total", 340, 220, 50),
+        word("Notebook", 40, 260, 90),
+        word("2", 180, 260, 12),
+        word("40.00", 340, 260, 50),
+        word("Shipping", 40, 300, 80),
+        word("1", 180, 300, 12),
+        word("10.00", 340, 300, 50),
+        word("Grand", 40, 360, 55),
+        word("total", 100, 360, 40),
+        word("120.00", 150, 360, 60),
+    ]
+    tables = detect_tables(None, words, 1)
+    assert len(tables) == 1
+    table = tables[0]
+    assert table.headers == ["Item", "Quantity", "Total"]
+    assert [[cell.text for cell in row.cells] for row in table.rows] == [
+        ["Notebook", "2", "40.00"],
+        ["Shipping", "1", "10.00"],
+    ]
+
+
 def test_ruled_table_detection_reads_cells():
     image = Image.new("RGB", (800, 600), "white")
     draw = ImageDraw.Draw(image)

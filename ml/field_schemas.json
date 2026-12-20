@@ -1,0 +1,353 @@
+{
+  "invoice": {
+    "fields": [
+      {
+        "key": "invoice_number",
+        "label": "Invoice Number",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["invoice_no", "invoice no", "invoice number", "bill no"]
+      },
+      {
+        "key": "invoice_date",
+        "label": "Invoice Date",
+        "data_type": "date",
+        "required": true,
+        "aliases": ["invoice_date", "invoice date", "bill date", "issue date"]
+      },
+      {
+        "key": "due_date",
+        "label": "Due Date",
+        "data_type": "date",
+        "required": false,
+        "aliases": ["due_date", "due date", "payment due"]
+      },
+      {
+        "key": "vendor_name",
+        "label": "Vendor",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["vendor_name", "vendor", "seller", "supplier"]
+      },
+      {
+        "key": "customer_name",
+        "label": "Customer",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["customer_name", "customer", "bill to", "billed to", "buyer"]
+      },
+      {
+        "key": "subtotal",
+        "label": "Subtotal",
+        "data_type": "decimal",
+        "required": false,
+        "aliases": ["subtotal", "sub total", "net amount"]
+      },
+      {
+        "key": "tax",
+        "label": "Tax",
+        "data_type": "decimal",
+        "required": false,
+        "aliases": ["tax", "tax amount", "vat", "gst"]
+      },
+      {
+        "key": "total",
+        "label": "Total",
+        "data_type": "decimal",
+        "required": true,
+        "aliases": ["total", "grand total", "amount due", "invoice total"]
+      },
+      {
+        "key": "purchase_order",
+        "label": "Purchase Order",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["purchase_order", "purchase order", "po number", "po no"]
+      }
+    ]
+  },
+  "receipt": {
+    "fields": [
+      {
+        "key": "receipt_number",
+        "label": "Receipt Number",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["receipt_no", "receipt no", "receipt number", "invoice_no"]
+      },
+      {
+        "key": "receipt_date",
+        "label": "Receipt Date",
+        "data_type": "date",
+        "required": true,
+        "aliases": ["receipt_date", "receipt date", "invoice_date", "date"]
+      },
+      {
+        "key": "vendor_name",
+        "label": "Merchant",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["vendor_name", "vendor", "seller", "merchant"]
+      },
+      {
+        "key": "payment_method",
+        "label": "Payment Method",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["payment_method", "payment method", "payment mode", "tendered", "card", "cash"]
+      },
+      {
+        "key": "tax",
+        "label": "Tax",
+        "data_type": "decimal",
+        "required": false,
+        "aliases": ["tax", "tax amount", "vat", "gst"]
+      },
+      {
+        "key": "total",
+        "label": "Total",
+        "data_type": "decimal",
+        "required": true,
+        "aliases": ["total", "grand total", "amount paid", "total amount"]
+      }
+    ]
+  },
+  "application_form": {
+    "fields": [
+      {
+        "key": "applicant_name",
+        "label": "Applicant Name",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["student_name", "customer_name", "patient_name", "applicant name", "full name", "name"]
+      },
+      {
+        "key": "date_of_birth",
+        "label": "Date of Birth",
+        "data_type": "date",
+        "required": true,
+        "aliases": ["date_of_birth", "date of birth", "birth date", "dob"]
+      },
+      {
+        "key": "phone",
+        "label": "Phone",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["phone", "phone no", "mobile", "mobile no", "contact no"],
+        "pattern": "[0-9+() -]{7,20}"
+      },
+      {
+        "key": "email",
+        "label": "Email",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["email", "email id", "e-mail"],
+        "pattern": "[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",
+        "context_scan": true
+      },
+      {
+        "key": "address",
+        "label": "Address",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["address", "billing address", "shipping address", "residential address"]
+      },
+      {
+        "key": "course",
+        "label": "Course",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["course", "course name", "program"]
+      },
+      {
+        "key": "roll_number",
+        "label": "Roll Number",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["roll_no", "roll no", "roll number", "registration no"]
+      }
+    ]
+  },
+  "identity_document": {
+    "fields": [
+      {
+        "key": "full_name",
+        "label": "Full Name",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["student_name", "applicant_name", "customer_name", "patient_name", "name", "full name"]
+      },
+      {
+        "key": "id_number",
+        "label": "ID Number",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["roll_no", "student id", "registration no", "id number", "document number"],
+        "pattern": "[A-Z0-9][A-Z0-9/_-]{2,}"
+      },
+      {
+        "key": "date_of_birth",
+        "label": "Date of Birth",
+        "data_type": "date",
+        "required": false,
+        "aliases": ["date_of_birth", "date of birth", "birth date", "dob"]
+      },
+      {
+        "key": "address",
+        "label": "Address",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["address", "residential address"]
+      },
+      {
+        "key": "issue_date",
+        "label": "Issue Date",
+        "data_type": "date",
+        "required": false,
+        "aliases": ["invoice_date", "issue date", "date of issue"]
+      },
+      {
+        "key": "expiry_date",
+        "label": "Expiry Date",
+        "data_type": "date",
+        "required": false,
+        "aliases": ["expiry_date", "expiry date", "date of expiry", "valid until"]
+      }
+    ]
+  },
+  "certificate": {
+    "fields": [
+      {
+        "key": "holder_name",
+        "label": "Holder Name",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["student_name", "applicant_name", "customer_name", "name", "holder name"]
+      },
+      {
+        "key": "certificate_number",
+        "label": "Certificate Number",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["certificate_no", "certificate no", "certificate number"]
+      },
+      {
+        "key": "issue_date",
+        "label": "Issue Date",
+        "data_type": "date",
+        "required": false,
+        "aliases": ["invoice_date", "issue date", "date of issue"]
+      },
+      {
+        "key": "issuing_authority",
+        "label": "Issuing Authority",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["issuing authority", "issued by", "authority"]
+      },
+      {
+        "key": "course",
+        "label": "Course",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["course", "course name", "program"]
+      }
+    ]
+  },
+  "financial_statement": {
+    "fields": [
+      {
+        "key": "account_holder",
+        "label": "Account Holder",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["customer_name", "account holder", "account name", "name"]
+      },
+      {
+        "key": "account_number",
+        "label": "Account Number",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["account_no", "account no", "account number"],
+        "pattern": "[0-9][0-9 -]{5,30}"
+      },
+      {
+        "key": "statement_date",
+        "label": "Statement Date",
+        "data_type": "date",
+        "required": true,
+        "aliases": ["invoice_date", "statement date", "date"]
+      },
+      {
+        "key": "opening_balance",
+        "label": "Opening Balance",
+        "data_type": "decimal",
+        "required": false,
+        "aliases": ["opening_balance", "opening balance", "balance brought forward"]
+      },
+      {
+        "key": "closing_balance",
+        "label": "Closing Balance",
+        "data_type": "decimal",
+        "required": true,
+        "aliases": ["closing_balance", "closing balance", "balance due"]
+      },
+      {
+        "key": "total",
+        "label": "Total",
+        "data_type": "decimal",
+        "required": false,
+        "aliases": ["total", "grand total"]
+      }
+    ]
+  },
+  "inspection_report": {
+    "fields": [
+      {
+        "key": "report_number",
+        "label": "Report Number",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["report_no", "report no", "report number"]
+      },
+      {
+        "key": "inspection_date",
+        "label": "Inspection Date",
+        "data_type": "date",
+        "required": true,
+        "aliases": ["invoice_date", "inspection date", "date of inspection"]
+      },
+      {
+        "key": "inspector_name",
+        "label": "Inspector",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["inspector_name", "inspector", "inspected by"]
+      },
+      {
+        "key": "site_address",
+        "label": "Site Address",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["address", "site address", "location"]
+      },
+      {
+        "key": "result",
+        "label": "Result",
+        "data_type": "text",
+        "required": true,
+        "aliases": ["grade", "result", "outcome", "status"]
+      },
+      {
+        "key": "observations",
+        "label": "Observations",
+        "data_type": "text",
+        "required": false,
+        "aliases": ["observations", "remarks", "notes"]
+      }
+    ]
+  },
+  "other_unknown": {
+    "fields": []
+  }
+}

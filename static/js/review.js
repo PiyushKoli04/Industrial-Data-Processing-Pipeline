@@ -22,6 +22,9 @@
   const templateHint = root.querySelector("[data-template-hint]");
   const schemaStatusEl = root.querySelector("[data-schema-status]");
   const schemaStatusText = root.querySelector("[data-schema-status-text]");
+  const imputationPanel = root.querySelector("[data-imputation-panel]");
+  const imputationBody = root.querySelector("[data-imputation-body]");
+  const imputationCount = root.querySelector("[data-imputation-count]");
 
   let schema = null;
   let schemaStatus = "none";
@@ -31,6 +34,8 @@
   let records = [];
   let issues = [];
   let reportSummary = null;
+  let missingGroups = [];
+  let imputations = [];
   let templates = new Map();
   let dirty = false;
 
@@ -583,6 +588,292 @@
     }
   }
 
+  function missingTargetLabel(entry) {
+    if (entry.kind === "field") return `Page ${entry.page}`;
+    return `Row ${entry.row_number}`;
+  }
+
+  function updateImputationReason(select) {
+    const row = select.closest("[data-imputation-entry]");
+    if (!row) return;
+    const reason = row.querySelector("[data-impute-reason]");
+    if (!reason) return;
+    if (!select.value) {
+      reason.textContent = "";
+    } else if (select.value === "manual") {
+      const input = row.querySelector("[data-impute-manual]");
+      reason.textContent = input && input.value.trim()
+        ? "Uses the value you entered."
+        : "Type the value to use for this blank number.";
+    } else {
+      const option = select.options[select.selectedIndex];
+      reason.textContent = option ? option.title : "";
+    }
+  }
+
+  function fieldRowFor(page, key) {
+    return Array.from(root.querySelectorAll("[data-field-row]")).find(
+      (row) => row.getAttribute("data-field-page") === String(page)
+        && row.getAttribute("data-field-key") === String(key)
+    );
+  }
+
+  function syncAppliedInputs(applied) {
+    (applied || []).forEach((record) => {
+      const sourceLabel = record.source === "manual_user" ? "manual entry" : "AI-assisted statistics";
+      const title = `Filled via ${record.method_label || record.method} (${sourceLabel})`;
+      if (record.kind === "field") {
+        const row = fieldRowFor(record.page, record.key);
+        const input = row ? row.querySelector("[data-field-input]") : null;
+        if (!input) return;
+        const value = record.numeric_value !== null && record.numeric_value !== undefined
+          ? record.numeric_value
+          : record.filled_value;
+        input.value = String(value);
+        input.title = title;
+        if (row) row.classList.add("is-imputed");
+        return;
+      }
+      if (record.kind === "table_cell") {
+        const table = Array.from(root.querySelectorAll("[data-table-editor]")).find(
+          (node) => node.getAttribute("data-table-page") === String(record.page)
+            && node.getAttribute("data-table-id") === String(record.table_id)
+        );
+        if (!table) return;
+        const input = Array.from(table.querySelectorAll("[data-table-cell]")).find(
+          (cell) => cell.getAttribute("data-row") === String(record.row)
+            && cell.getAttribute("data-column") === String(record.column)
+        );
+        if (!input) return;
+        input.value = record.filled_value;
+        input.title = title;
+        input.classList.add("is-imputed");
+      }
+    });
+  }
+
+  function renderImputation() {
+    if (!imputationPanel || !imputationBody) return;
+    const visible = missingGroups.length > 0 || imputations.length > 0;
+    imputationPanel.hidden = !visible;
+    imputationBody.replaceChildren();
+    if (imputationCount) {
+      const total = missingGroups.reduce(
+        (sum, group) => sum + Number(group.missing_count || 0),
+        0
+      );
+      imputationCount.textContent = total
+        ? `${total} blank number${total === 1 ? "" : "s"}`
+        : `${imputations.length} filled`;
+    }
+    if (!visible) return;
+
+    if (missingGroups.length) {
+      missingGroups.forEach((group, groupIndex) => {
+        const card = element("article", "imputation-group");
+        const head = element("div", "imputation-group__head");
+        const titles = element("div", "imputation-group__titles");
+        titles.appendChild(element(
+          "p",
+          "eyebrow",
+          group.kind === "table_column" ? "Numeric table column" : "Numeric field"
+        ));
+        titles.appendChild(element("h3", null, group.label));
+        const metaParts = [];
+        if (group.location) metaParts.push(group.location);
+        metaParts.push(`${group.present_count} known`);
+        metaParts.push(`${group.missing_count} missing`);
+        titles.appendChild(element("p", "imputation-group__meta", metaParts.join(" - ")));
+        head.appendChild(titles);
+
+        const stats = element("div", "imputation-stats");
+        ["mean", "median", "mode"].forEach((key) => {
+          const display = group.stats_display ? group.stats_display[key] : null;
+          if (display === null || display === undefined) return;
+          const chip = element("span", "imputation-stat");
+          chip.appendChild(element("span", "imputation-stat__label", key));
+          chip.appendChild(element("span", "imputation-stat__value", String(display)));
+          stats.appendChild(chip);
+        });
+        if (stats.childNodes.length) head.appendChild(stats);
+        card.appendChild(head);
+
+        const entriesWrap = element("div", "imputation-entries");
+        (group.missing || []).forEach((entry, entryIndex) => {
+          const row = element("div", "imputation-entry");
+          row.setAttribute("data-imputation-entry", "");
+          row.setAttribute("data-group-index", String(groupIndex));
+          row.setAttribute("data-entry-index", String(entryIndex));
+
+          const target = element("div", "imputation-entry__target");
+          target.appendChild(element("span", "imputation-row-chip", missingTargetLabel(entry)));
+          target.appendChild(element(
+            "span",
+            "imputation-current",
+            entry.current ? `"${entry.current}"` : "Blank"
+          ));
+          row.appendChild(target);
+
+          const select = document.createElement("select");
+          select.className = "imputation-select";
+          select.setAttribute("data-impute-method", "");
+          select.setAttribute(
+            "aria-label",
+            `Fill method for ${group.label}, ${missingTargetLabel(entry)}`
+          );
+          const placeholder = document.createElement("option");
+          placeholder.value = "";
+          placeholder.textContent = "Choose a fill...";
+          select.appendChild(placeholder);
+          (entry.suggestions || []).forEach((suggestion) => {
+            const option = document.createElement("option");
+            option.value = suggestion.method;
+            option.textContent = `${suggestion.label} - ${suggestion.value}`;
+            option.title = suggestion.reason || "";
+            select.appendChild(option);
+          });
+          const manualOption = document.createElement("option");
+          manualOption.value = "manual";
+          manualOption.textContent = "Manual entry";
+          select.appendChild(manualOption);
+          row.appendChild(select);
+
+          const manual = document.createElement("input");
+          manual.type = "text";
+          manual.inputMode = "decimal";
+          manual.className = "imputation-manual";
+          manual.placeholder = "Enter number";
+          manual.disabled = true;
+          manual.setAttribute("data-impute-manual", "");
+          manual.setAttribute(
+            "aria-label",
+            `Manual value for ${group.label}, ${missingTargetLabel(entry)}`
+          );
+          row.appendChild(manual);
+
+          const reason = element("p", "imputation-reason", "");
+          reason.setAttribute("data-impute-reason", "");
+          row.appendChild(reason);
+          entriesWrap.appendChild(row);
+        });
+        card.appendChild(entriesWrap);
+
+        const canRecommend = (group.missing || []).some((entry) =>
+          (entry.suggestions || []).some((suggestion) => suggestion.method === "recommended")
+        );
+        if (canRecommend) {
+          const actions = element("div", "imputation-group__actions");
+          const recommend = element(
+            "button",
+            "btn btn--light btn--small",
+            "Use AI recommendation for all"
+          );
+          recommend.type = "button";
+          recommend.setAttribute("data-impute-recommend-all", String(groupIndex));
+          actions.appendChild(recommend);
+          card.appendChild(actions);
+        }
+        imputationBody.appendChild(card);
+      });
+
+      const actions = element("div", "review-form-actions imputation-actions");
+      const applyButton = element("button", "btn btn--dark", "Apply selected fills");
+      applyButton.type = "button";
+      applyButton.setAttribute("data-apply-imputation", "");
+      actions.appendChild(applyButton);
+      actions.appendChild(element(
+        "span",
+        "review-save-note",
+        "Filled values are marked with their method and source."
+      ));
+      imputationBody.appendChild(actions);
+    }
+
+    if (imputations.length) {
+      const applied = element("div", "imputation-applied");
+      applied.appendChild(element("h3", null, "Filled values on this document"));
+      const list = element("ul", "imputation-applied__list");
+      imputations.forEach((record) => {
+        const item = element("li");
+        const location = record.location || (record.kind === "field"
+          ? `${record.field_label || record.key || "Field"} (page ${record.page})`
+          : `Table ${record.table_id} - row ${Number(record.row) + 1} - column ${Number(record.column) + 1}`);
+        const before = record.original_value ? `"${record.original_value}"` : "blank";
+        const summary = `${location}: ${before} -> ${record.filled_value} (${record.method_label || record.method})`;
+        item.appendChild(element("span", "imputation-applied__text", summary));
+        const manual = record.source === "manual_user";
+        item.appendChild(element(
+          "span",
+          `imputation-source imputation-source--${manual ? "manual" : "ai"}`,
+          manual ? "Manual" : "AI-assisted"
+        ));
+        if (record.reason) item.title = record.reason;
+        list.appendChild(item);
+      });
+      applied.appendChild(list);
+      imputationBody.appendChild(applied);
+    }
+  }
+
+  async function applyImputation() {
+    if (!imputationBody) return;
+    const fills = [];
+    const rows = Array.from(imputationBody.querySelectorAll("[data-imputation-entry]"));
+    for (const row of rows) {
+      const select = row.querySelector("[data-impute-method]");
+      if (!select || !select.value) continue;
+      const group = missingGroups[Number(row.getAttribute("data-group-index"))];
+      if (!group) continue;
+      const entry = (group.missing || [])[Number(row.getAttribute("data-entry-index"))];
+      if (!entry) continue;
+      const fill = { method: select.value };
+      if (entry.kind === "field") {
+        fill.kind = "field";
+        fill.page = entry.page;
+        fill.key = entry.key;
+      } else {
+        fill.kind = "table_cell";
+        fill.page = entry.page;
+        fill.table_id = entry.table_id;
+        fill.row = entry.row;
+        fill.column = entry.column;
+      }
+      if (select.value === "manual") {
+        const input = row.querySelector("[data-impute-manual]");
+        const value = input ? input.value.trim() : "";
+        if (!value) {
+          showToast("Enter a value for each manual fill or choose another method.", "error");
+          if (input) input.focus();
+          return;
+        }
+        fill.value = value;
+      }
+      fills.push(fill);
+    }
+    if (!fills.length) {
+      showToast("Choose at least one missing value to fill.", "error");
+      return;
+    }
+    try {
+      const response = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/imputation`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ fills })
+      });
+      const payload = await readJson(response);
+      if (!response.ok) {
+        showToast(payload.error || "The selected values could not be filled.", "error");
+        return;
+      }
+      const applied = payload.applied || [];
+      applyPayload(payload);
+      syncAppliedInputs(applied);
+      showToast(`${applied.length} missing value${applied.length === 1 ? "" : "s"} filled.`);
+    } catch (error) {
+      showToast(error.message || "The selected values could not be filled.", "error");
+    }
+  }
+
   function applyPayload(payload) {
     suggestion = payload.suggestion || null;
     if (payload.schema) {
@@ -602,9 +893,12 @@
     records = payload.records || [];
     issues = payload.issues || [];
     reportSummary = payload.summary || null;
+    missingGroups = payload.missing_values || [];
+    imputations = payload.imputations || [];
     renderSchemaStatus();
     renderSchema();
     renderSummary();
+    renderImputation();
     renderPreview();
   }
 
@@ -725,14 +1019,18 @@
 
   async function exportWorkbook() {
     if (!schema) {
-      showToast("Approve a schema before exporting.", "error");
-      return;
+      schema = fallbackSchema();
+      schemaStatus = "suggested";
+      renderSchemaStatus();
+      renderSchema();
     }
     if (schemaStatus !== "approved" || dirty) {
-      showToast("Save & approve the schema before exporting.", "error");
-      return;
+      // Clicking Export is the user's approval of the current (or suggested)
+      // schema. Save it first so the workbook can be generated in one step.
+      const saved = await saveSchema({ silent: true });
+      if (!saved) return;
     }
-    showToast("Preparing the workbook…");
+    showToast("Excel table generated — downloading…");
     window.location.assign(`/api/jobs/${encodeURIComponent(jobId)}/export.xlsx`);
   }
 
@@ -1045,6 +1343,55 @@
       saveRecords();
     });
   });
+
+  if (imputationBody) {
+    imputationBody.addEventListener("change", (event) => {
+      const select = event.target.closest("[data-impute-method]");
+      if (!select) return;
+      const row = select.closest("[data-imputation-entry]");
+      const manual = row ? row.querySelector("[data-impute-manual]") : null;
+      if (manual) {
+        manual.disabled = select.value !== "manual";
+        if (!manual.disabled) manual.focus();
+      }
+      updateImputationReason(select);
+    });
+    imputationBody.addEventListener("input", (event) => {
+      const input = event.target.closest("[data-impute-manual]");
+      if (!input) return;
+      const row = input.closest("[data-imputation-entry]");
+      const select = row ? row.querySelector("[data-impute-method]") : null;
+      if (select) updateImputationReason(select);
+    });
+    imputationBody.addEventListener("click", (event) => {
+      const recommend = event.target.closest("[data-impute-recommend-all]");
+      if (recommend) {
+        const groupIndex = recommend.getAttribute("data-impute-recommend-all");
+        const group = missingGroups[Number(groupIndex)];
+        if (!group) return;
+        Array.from(
+          imputationBody.querySelectorAll(
+            `[data-imputation-entry][data-group-index="${groupIndex}"]`
+          )
+        ).forEach((row) => {
+          const select = row.querySelector("[data-impute-method]");
+          if (!select) return;
+          const hasRecommended = Array.from(select.options).some(
+            (option) => option.value === "recommended"
+          );
+          if (!hasRecommended) return;
+          select.value = "recommended";
+          const manual = row.querySelector("[data-impute-manual]");
+          if (manual) manual.disabled = true;
+          updateImputationReason(select);
+        });
+        return;
+      }
+      if (event.target.closest("[data-apply-imputation]")) {
+        applyImputation();
+      }
+    });
+  }
 
   if (editor) {
     editor.addEventListener("input", handleBinding);

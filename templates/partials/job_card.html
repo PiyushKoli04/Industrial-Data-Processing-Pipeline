@@ -20,6 +20,12 @@
         <span aria-hidden="true">·</span>
         {{ job.confidence|confidence_display }}
       </p>
+      {% if job.doc_type %}
+        <span class="job-type-chip status-chip status-chip--{{ job.doc_type.tone }}" title="Detected document type">
+          <svg class="icon" aria-hidden="true"><use href="#i-{{ job.doc_type.icon }}"></use></svg>
+          {{ job.doc_type.label }}{% if job.doc_type.confidence_pct is not none %} · {{ job.doc_type.confidence_pct }}%{% endif %}
+        </span>
+      {% endif %}
     </div>
   </div>
 

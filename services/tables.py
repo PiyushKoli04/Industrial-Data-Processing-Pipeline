@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from statistics import median
-from typing import Sequence
 
 import cv2
 import numpy as np
@@ -62,17 +63,54 @@ HEADER_WORDS = {
     "sr",
     "sno",
     "student",
+    "students",
     "candidate",
+    "candidates",
     "roll",
     "class",
     "section",
     "percent",
     "percentage",
+    "maks",
+    "score",
+    "scores",
+    "fees",
+    "fee",
+    "age",
+    "gender",
+    "phone",
+    "email",
+    "address",
 }
 
 
-def _normalise_word(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", value.lower())
+# Handwriting OCR commonly swaps a few letters in column headings. Map those
+# variants to the canonical words so the header row is still recognised and
+# the schema gets meaningful names instead of raw garbage like "7ota mouts".
+HEADER_TOKEN_ALIASES = {
+    "morks": "marks",
+    "morhs": "marks",
+    "mashs": "marks",
+    "mous": "marks",
+    "mouts": "marks",
+    "mout": "marks",
+    "maks": "marks",
+    "mark": "marks",
+    "marks": "marks",
+    "students": "student",
+    "candidates": "candidate",
+    "subjects": "subject",
+    "scores": "score",
+    "fees": "fees",
+    "fee": "fees",
+    "ase": "age",
+}
+
+
+def _header_tokens(value: str) -> set[str]:
+    lowered = re.sub(r"\b(?:7ota|tota|7otal)\b", "total", value.lower())
+    tokens = re.findall(r"[a-z]+", lowered)
+    return {HEADER_TOKEN_ALIASES.get(token, token) for token in tokens}
 
 
 def _looks_like_data_line(line: TextLine) -> bool:
@@ -86,8 +124,11 @@ def _looks_like_data_line(line: TextLine) -> bool:
 def _looks_like_header(line: TextLine) -> bool:
     if _looks_like_data_line(line):
         return False
-    tokens = [_normalise_word(word.text) for word in line.words]
-    keywords = sum(1 for token in tokens if token in HEADER_WORDS)
+    keywords = sum(
+        1
+        for word in line.words
+        if any(token in HEADER_WORDS for token in _header_tokens(word.text))
+    )
     return keywords >= 2
 
 
@@ -114,12 +155,45 @@ def _header_above(
     return None
 
 
-def _data_columns(lines: Sequence[TextLine]) -> list[tuple[float, float]]:
-    """Cluster data words into columns using their horizontal coverage."""
+def _data_columns(
+    lines: Sequence[TextLine],
+    header_columns: Sequence[tuple[float, float]] | None = None,
+) -> list[tuple[float, float]]:
+    """Cluster data words into columns using their horizontal coverage.
+
+    A single OCR word can bridge two adjacent columns (for example
+    ``50010,000`` when the ruled separator was not read). Wide numeric words
+    are ignored while locating columns so they cannot fuse the columns they
+    span; the word itself is split later using the detected columns.
+    """
+    numeric_widths = [
+        word.bbox[2] - word.bbox[0]
+        for line in lines
+        for word in line.words
+        if _looks_numeric(word.text)
+    ]
+    numeric_ceiling = (
+        max(1.0, 2.2 * median(numeric_widths)) if numeric_widths else None
+    )
+
     intervals: list[tuple[float, float]] = []
     heights: list[float] = []
     for line in lines:
         for word in line.words:
+            width = word.bbox[2] - word.bbox[0]
+            if (
+                header_columns
+                and _looks_numeric(word.text)
+                and len(_overlapping_columns(word, header_columns)) > 1
+            ):
+                continue
+            if (
+                numeric_ceiling is not None
+                and _looks_numeric(word.text)
+                and width > numeric_ceiling
+                and len(word.text.strip()) >= 4
+            ):
+                continue
             intervals.append((word.bbox[0], word.bbox[2]))
             heights.append(max(1.0, word.bbox[3] - word.bbox[1]))
     if not intervals:
@@ -143,6 +217,119 @@ def _data_columns(lines: Sequence[TextLine]) -> list[tuple[float, float]]:
     return [(column[0], column[1]) for column in columns]
 
 
+def _header_columns(
+    header_lines: Sequence[TextLine],
+) -> list[tuple[float, float]]:
+    """Cluster header words into approximate visual columns."""
+    intervals: list[tuple[float, float]] = []
+    heights: list[float] = []
+    for line in header_lines:
+        for word in line.words:
+            intervals.append((word.bbox[0], word.bbox[2]))
+            heights.append(max(1.0, word.bbox[3] - word.bbox[1]))
+    if not intervals:
+        return []
+    intervals.sort()
+    gap_threshold = max(8.0, 0.7 * median(heights))
+    columns: list[list[float]] = []
+    for x0, x1 in intervals:
+        if columns and x0 - columns[-1][1] < gap_threshold:
+            columns[-1][1] = max(columns[-1][1], x1)
+        else:
+            columns.append([x0, x1])
+    return [(column[0], column[1]) for column in columns]
+
+
+def _overlapping_columns(
+    word: Word,
+    columns: Sequence[tuple[float, float]],
+) -> list[tuple[int, float]]:
+    width = max(1.0, word.bbox[2] - word.bbox[0])
+    overlaps: list[tuple[int, float]] = []
+    for index, (x0, x1) in enumerate(columns):
+        overlap = max(0.0, min(word.bbox[2], x1) - max(word.bbox[0], x0))
+        if overlap > max(4.0, 0.2 * width):
+            overlaps.append((index, overlap))
+    return overlaps
+
+
+def _column_text_lengths(
+    lines: Sequence[TextLine],
+    columns: Sequence[tuple[float, float]],
+) -> list[int | None]:
+    lengths: list[list[int]] = [[] for _ in columns]
+    for line in lines:
+        for word in line.words:
+            if (
+                _looks_numeric(word.text)
+                and len(_overlapping_columns(word, columns)) > 1
+            ):
+                continue
+            index = _column_for_word(word, columns)
+            lengths[index].append(len(word.text.strip()))
+    return [
+        int(median(values)) if values else None
+        for values in lengths
+    ]
+
+
+def _numeric_part_splits(text: str, parts: int) -> list[list[str]]:
+    """Split a merged numeric token into the requested number of values."""
+    if parts <= 0:
+        return []
+    if parts == 1:
+        return [[text]] if _looks_numeric(text) else []
+    results: list[list[str]] = []
+    for index in range(1, len(text) - parts + 2):
+        head = text[:index]
+        if not head[0].isdigit() or not head[-1].isdigit():
+            continue
+        if not _looks_numeric(head):
+            continue
+        for tail in _numeric_part_splits(text[index:], parts - 1):
+            results.append([head, *tail])
+    return results
+
+
+def _split_numeric_word(
+    word: Word,
+    overlaps: Sequence[tuple[int, float]],
+    expected_lengths: Sequence[int | None],
+) -> list[Word] | None:
+    """Split a word that spans multiple columns into one word per column."""
+    text = word.text.strip()
+    candidates = _numeric_part_splits(text, len(overlaps))
+    if not candidates:
+        return None
+
+    def score(parts: list[str]) -> tuple[int, tuple[int, ...]]:
+        difference = 0
+        for (column, _), part in zip(overlaps, parts):
+            expected = expected_lengths[column]
+            if expected:
+                difference += abs(len(part) - expected)
+        return difference, tuple(len(part) for part in parts)
+
+    parts = min(candidates, key=score)
+    x0, y0, x1, y1 = word.bbox
+    width = x1 - x0
+    total_chars = max(1, len(text))
+    consumed = 0
+    split_words: list[Word] = []
+    for part in parts:
+        start = x0 + width * (consumed / total_chars)
+        consumed += len(part)
+        end = x0 + width * (consumed / total_chars)
+        split_words.append(
+            Word(
+                text=part,
+                bbox=(start, y0, end, y1),
+                confidence=word.confidence,
+            )
+        )
+    return split_words
+
+
 def _column_for_word(
     word: Word, columns: Sequence[tuple[float, float]]
 ) -> int:
@@ -160,10 +347,23 @@ def _column_for_word(
 
 
 def _line_groups(
-    line: TextLine, columns: Sequence[tuple[float, float]]
+    line: TextLine,
+    columns: Sequence[tuple[float, float]],
+    expected_lengths: Sequence[int | None] | None = None,
 ) -> list[list[Word]]:
     groups: list[list[Word]] = [[] for _ in columns]
     for word in line.words:
+        overlaps = _overlapping_columns(word, columns)
+        if len(overlaps) > 1 and _looks_numeric(word.text):
+            split_words = _split_numeric_word(
+                word,
+                overlaps,
+                expected_lengths or [None] * len(columns),
+            )
+            if split_words is not None:
+                for (column, _), split_word in zip(overlaps, split_words):
+                    groups[column].append(split_word)
+                continue
         groups[_column_for_word(word, columns)].append(word)
     for group in groups:
         group.sort(key=lambda word: (word.bbox[1], word.bbox[0]))
@@ -184,7 +384,7 @@ def _raw_labels(
 
 
 def _canonical_header(raw: str, index: int) -> str:
-    tokens = set(re.findall(r"[a-z]+", raw.lower()))
+    tokens = _header_tokens(raw)
     if not tokens:
         return f"Column {index + 1}"
     if "subject" in tokens and "code" in tokens:
@@ -193,14 +393,26 @@ def _canonical_header(raw: str, index: int) -> str:
         return "Subject"
     if "medium" in tokens:
         return "Medium"
-    if "max" in tokens:
+    if "out" in tokens and "of" in tokens and "marks" in tokens:
+        return "Total Marks"
+    if "max" in tokens or "maximum" in tokens:
         return "Max Marks"
+    if "total" in tokens and "marks" in tokens:
+        return "Total Marks"
     if "figure" in tokens or "figures" in tokens:
         return "Marks Obtained"
     if "word" in tokens or "words" in tokens:
         return "Marks in Words"
     if "obtained" in tokens or "grade" in tokens:
         return "Marks Obtained"
+    if "marks" in tokens:
+        return "Marks"
+    if "student" in tokens:
+        return "Student Name" if "name" in tokens else "Student"
+    if "fees" in tokens:
+        return "Fees"
+    if "age" in tokens:
+        return "Age"
     if "quantity" in tokens or "qty" in tokens:
         return "Quantity"
     if "amount" in tokens:
@@ -365,13 +577,13 @@ def _ruled_groups(gray: np.ndarray) -> list[list[_Rect]]:
             continue
 
         cells: list[_Rect] = []
-        for top, bottom in zip(row_positions, row_positions[1:]):
-            for left, right in zip(column_positions, column_positions[1:]):
+        for top, bottom in pairwise(row_positions):
+            for left, right in pairwise(column_positions):
                 rect = _Rect(
-                    x + int(round(left)),
-                    y + int(round(top)),
-                    max(1, int(round(right - left))),
-                    max(1, int(round(bottom - top))),
+                    x + round(left),
+                    y + round(top),
+                    max(1, round(right - left)),
+                    max(1, round(bottom - top)),
                 )
                 if rect.width >= 12 and rect.height >= 8:
                     cells.append(rect)
@@ -519,6 +731,24 @@ def _detect_ruled(
     return tables
 
 
+def _can_start_table_run(line: TextLine) -> bool:
+    """Allow sparse 2-word rows inside a table, not random title lines.
+
+    A long header line (for example a merged marks-sheet heading) may start a
+    run even when it has more than eight words, as long as it looks like a
+    heading. Other starts need either a heading, a data row, or at least three
+    words, which keeps invoice titles such as "INVOICE 1042" out.
+    """
+    word_count = len(line.words)
+    if word_count < 2:
+        return False
+    if _looks_like_header(line):
+        return True
+    if word_count > 8:
+        return False
+    return word_count >= 3 or _looks_like_data_line(line)
+
+
 def _looks_numeric(value: str) -> bool:
     return NUMERIC.match(value.replace(",", "")) is not None
 
@@ -545,15 +775,17 @@ def _fallback_table(
     index = 0
     while index < len(lines):
         line = lines[index]
-        if _looks_like_summary(line) or not 3 <= len(line.words) <= 8:
+        if _looks_like_summary(line) or not _can_start_table_run(line):
             index += 1
             continue
         run = [line]
         cursor = index + 1
         while (
             cursor < len(lines)
-            and 3 <= len(lines[cursor].words) <= 8
+            and 2 <= len(lines[cursor].words) <= 8
             and not _looks_like_summary(lines[cursor])
+            and lines[cursor].bbox[1] - run[-1].bbox[3]
+            <= max(80.0, 2.2 * max(run[-1].height, 1.0))
         ):
             run.append(lines[cursor])
             cursor += 1
@@ -576,23 +808,65 @@ def _fallback_table(
     start_index = best[2]
     first = run[0]
 
-    if _looks_like_data_line(first):
-        header_line = _header_above(lines, start_index, first)
-        data_lines = run
+    # A table can start with a header row (sometimes split across two
+    # handwritten lines) and include sparse rows where some cells are blank.
+    # Everything before the first line containing a number is the header.
+    data_start = next(
+        (
+            position
+            for position, candidate in enumerate(run)
+            if any(_looks_numeric(word.text) for word in candidate.words)
+        ),
+        None,
+    )
+    header_lines: list[TextLine] = []
+    if data_start is None:
+        if _looks_like_data_line(first):
+            header_candidate = _header_above(lines, start_index, first)
+            header_lines = [header_candidate] if header_candidate is not None else []
+            data_lines = run
+        else:
+            header_lines = [first]
+            data_lines = run[1:]
+    elif data_start > 0:
+        leading = run[:data_start]
+        header_start = next(
+            (
+                position
+                for position, candidate in enumerate(leading)
+                if _looks_like_header(candidate)
+            ),
+            0,
+        )
+        header_lines = leading[header_start:]
+        data_lines = run[data_start:]
     else:
-        header_line = first
-        data_lines = run[1:]
+        header_candidate = _header_above(lines, start_index, first)
+        header_lines = [header_candidate] if header_candidate is not None else []
+        data_lines = run
 
-    columns = _data_columns(data_lines)
+    columns = _data_columns(data_lines, _header_columns(header_lines))
     if len(columns) < 2:
         return None
 
-    row_groups = [_line_groups(line, columns) for line in data_lines]
+    expected_lengths = _column_text_lengths(data_lines, columns)
+    row_groups = [
+        _line_groups(line, columns, expected_lengths) for line in data_lines
+    ]
+    header_line = (
+        TextLine(tuple(word for line in header_lines for word in line.words))
+        if header_lines
+        else None
+    )
     raw_labels = _raw_labels(header_line, columns) if header_line else []
     labels = [
         _canonical_header(raw, position) if raw else f"Column {position + 1}"
         for position, raw in enumerate(raw_labels)
     ]
+    labels.extend(
+        f"Column {position + 1}"
+        for position in range(len(labels), len(columns))
+    )
 
     # Mark sheets often combine the numeric subject code and the subject name
     # in one visual column. Split them into two usable columns.
@@ -626,9 +900,7 @@ def _fallback_table(
     if not data_rows:
         return None
 
-    table_lines = list(data_lines)
-    if header_line is not None:
-        table_lines.append(header_line)
+    table_lines = list(data_lines) + list(header_lines)
     all_words = [word for line in table_lines for word in line.words]
     return Table(
         table_id=f"t{table_index}",

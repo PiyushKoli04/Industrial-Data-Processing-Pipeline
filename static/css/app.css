@@ -553,6 +553,13 @@ ol {
   background: rgba(255, 255, 255, 0.66);
 }
 
+.job-card .job-type-chip.status-chip--lilac { background: var(--lilac-soft); }
+.job-card .job-type-chip.status-chip--blue { background: var(--blue-soft); }
+.job-card .job-type-chip.status-chip--orange { background: var(--orange-soft); }
+.job-card .job-type-chip.status-chip--mint { background: var(--mint-soft); }
+.job-card .job-type-chip.status-chip--rose { background: var(--rose-soft); }
+.job-card .job-type-chip.status-chip--slate { background: var(--slate); }
+
 .progress {
   width: 100%;
   height: 6px;

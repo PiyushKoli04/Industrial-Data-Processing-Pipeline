@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     is_sample INTEGER NOT NULL DEFAULT 0,
     processing_mode TEXT NOT NULL DEFAULT 'offline',
     fallback_available INTEGER NOT NULL DEFAULT 0,
-    consent_at TEXT
+    consent_at TEXT,
+    document_type TEXT,
+    document_type_confidence REAL
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs (created_at DESC);
@@ -44,6 +46,21 @@ CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS verified_records (
+    id TEXT PRIMARY KEY,
+    document_type TEXT NOT NULL,
+    field_key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    source_job_id TEXT,
+    verified_by TEXT,
+    verified_at TEXT NOT NULL,
+    notes TEXT,
+    UNIQUE (document_type, field_key, value)
+);
+
+CREATE INDEX IF NOT EXISTS idx_verified_records_lookup
+    ON verified_records (document_type, field_key);
 """
 
 
@@ -77,6 +94,8 @@ _JOB_COLUMN_MIGRATIONS = {
     "processing_mode": "TEXT NOT NULL DEFAULT 'offline'",
     "fallback_available": "INTEGER NOT NULL DEFAULT 0",
     "consent_at": "TEXT",
+    "document_type": "TEXT",
+    "document_type_confidence": "REAL",
 }
 
 
@@ -153,6 +172,8 @@ _UPDATE_FIELDS = {
     "processing_mode",
     "fallback_available",
     "consent_at",
+    "document_type",
+    "document_type_confidence",
 }
 
 

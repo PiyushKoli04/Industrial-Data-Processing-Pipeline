@@ -2,8 +2,7 @@
 
 The mode switch is stored in SQLite so it survives restarts. ``APP_MODE`` is
 only the default when no choice has been saved. Online mode is allowed only
-when a remote URL and token are configured; the upload route additionally
-requires per-upload consent.
+when a remote URL and token are configured.
 """
 
 from __future__ import annotations

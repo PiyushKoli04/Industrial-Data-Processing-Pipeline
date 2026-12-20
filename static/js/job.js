@@ -45,7 +45,7 @@
           if (copy) {
             copy.textContent =
               data.processing_mode === "online"
-                ? "The consented upload is queued for the connected service. If the service fails, you will be asked before switching to the built-in reader."
+                ? "The upload is queued for the connected service. If the service fails, you will be asked before switching to the built-in reader."
                 : "Processing will start as soon as the current document is finished.";
           }
         } else if (data.status === "processing") {
@@ -53,7 +53,7 @@
           if (copy) {
             copy.textContent =
               data.processing_mode === "online"
-                ? "The connected service is processing the consented upload. You can leave this tab open."
+                ? "The connected service is processing the upload. You can leave this tab open."
                 : "Pages are being straightened, cleaned and read. You can leave this tab open.";
           }
         }

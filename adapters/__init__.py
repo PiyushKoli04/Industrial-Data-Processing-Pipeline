@@ -1,4 +1,4 @@
-"""Processing adapters: offline by default, online only after consent."""
+"""Processing adapters: offline by default, online when connected mode is active."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Phase 5: mode switching, upload consent and explicit offline fallback."""
+"""Phase 5: mode switching and explicit offline fallback."""
 
 from __future__ import annotations
 
@@ -133,20 +133,20 @@ def test_online_mode_without_remote_configuration_stays_offline(tmp_path):
     assert health["mode"] == "offline"
 
 
-def test_online_mode_renders_a_consent_notice(online_client):
+def test_online_mode_renders_upload_notice_without_consent(online_client):
     assert set_mode(online_client, "online").status_code == 200
     home = online_client.get("/")
     html = home.get_data(as_text=True)
-    assert "I consent to this upload" in html
-    assert "data-online-consent" in html
+    assert "I consent to this upload" not in html
+    assert "data-online-consent" not in html
     assert "service.example.test" in html
 
     assert set_mode(online_client, "offline").status_code == 200
     home = online_client.get("/")
-    assert "I consent to this upload" not in home.get_data(as_text=True)
+    assert "service.example.test" not in home.get_data(as_text=True)
 
 
-def test_online_upload_requires_explicit_consent(
+def test_online_upload_works_without_consent(
     online_app, online_client, monkeypatch
 ):
     monkeypatch.setattr(
@@ -155,18 +155,6 @@ def test_online_upload_requires_explicit_consent(
     assert set_mode(online_client, "online").status_code == 200
 
     response = upload(online_client, "consent.pdf", pdf_bytes(pages=1))
-    assert response.status_code == 400
-    payload = response.get_json()
-    assert payload["consent_required"] is True
-    assert "consent" in payload["error"].lower()
-    assert SuccessfulRemoteStub.calls == []
-
-    uploads = Path(online_app.config["PATHS"]["uploads"])
-    assert [item for item in uploads.iterdir() if item.is_dir()] == []
-
-    response = upload(
-        online_client, "consent.pdf", pdf_bytes(pages=1), consent="1"
-    )
     assert response.status_code == 201
     job = response.get_json()["jobs"][0]
     assert job["processing_mode"] == "online"
@@ -178,7 +166,7 @@ def test_online_upload_requires_explicit_consent(
         stored = get_job(job["id"])
     assert stored is not None
     assert stored["processing_mode"] == "online"
-    assert stored["consent_at"]
+    assert stored["consent_at"] is None
 
     result = online_client.get(f"/api/jobs/{job['id']}/result")
     assert result.status_code == 200
@@ -187,11 +175,13 @@ def test_online_upload_requires_explicit_consent(
     assert parsed.job_id == job["id"]
 
     pages_dir = Path(online_app.config["PATHS"]["pages"]) / job["id"]
-    assert not pages_dir.exists() or not list(pages_dir.glob("*.png"))
+    assert (pages_dir / "page-001.png").is_file()
+    assert (pages_dir / "page-001-thumb.png").is_file()
 
     detail = online_client.get(f"/jobs/{job['id']}").get_data(as_text=True)
     assert "Connected service" in detail
-    assert "No page images available" in detail
+    assert "No page images available" not in detail
+    assert "Page preview" in detail
     assert 'src="None"' not in detail
 
 
@@ -203,7 +193,7 @@ def test_online_failure_asks_before_offline_fallback(
     FailingRemoteStub.calls = []
 
     response = upload(
-        online_client, "fallback.pdf", pdf_bytes(pages=1), consent="1"
+        online_client, "fallback.pdf", pdf_bytes(pages=1)
     )
     assert response.status_code == 201
     job_id = response.get_json()["jobs"][0]["id"]

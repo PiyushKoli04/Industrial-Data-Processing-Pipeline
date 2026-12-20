@@ -35,7 +35,7 @@
     <div class="rail-foot">
       <p class="offline-pill{% if processing_mode == 'online' %} offline-pill--online{% endif %}"><span class="status-dot" aria-hidden="true"></span> {{ 'Connected' if processing_mode == 'online' else 'Standard' }}</p>
       {% if processing_mode == 'online' %}
-        <p class="rail-note">Uploads are sent only with your consent. Service host: {{ remote_host or 'not configured' }}.</p>
+        <p class="rail-note">Uploads are processed by the connected service. Service host: {{ remote_host or 'not configured' }}.</p>
       {% else %}
         <p class="rail-note">Documents stay inside the app. Nothing is uploaded.</p>
       {% endif %}

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from openpyxl import Workbook
 from openpyxl.comments import Comment
@@ -16,6 +17,7 @@ HEADER_FONT = Font(bold=True, color="0E1019")
 ERROR_FILL = PatternFill("solid", fgColor="FFDCDC")
 WARNING_FILL = PatternFill("solid", fgColor="FFE1B5")
 LOW_FILL = PatternFill("solid", fgColor="FFE1B5")
+IMPUTED_FILL = PatternFill("solid", fgColor="DFF3E5")
 THIN_BORDER = Border(bottom=Side(style="thin", color="D9D8DF"))
 
 NUMBER_FORMATS = {
@@ -153,6 +155,75 @@ def _review_sheet_name(workbook: Workbook, schema: OutputSchema) -> str:
     return candidate
 
 
+def _unique_sheet_name(workbook: Workbook, base: str) -> str:
+    used = {title.strip().lower() for title in workbook.sheetnames}
+    candidate = base
+    counter = 2
+    while candidate.lower() in used:
+        candidate = f"{base} {counter}"
+        counter += 1
+    return candidate
+
+
+def _render_imputation_sheet(
+    workbook: Workbook,
+    result: DocumentResult,
+    imputations: list[dict[str, Any]],
+) -> None:
+    sheet = workbook.create_sheet(title=_unique_sheet_name(workbook, "Filled Values"))
+    headers = [
+        "Source File",
+        "Page",
+        "Location",
+        "Method",
+        "Source",
+        "Original Value",
+        "Filled Value",
+        "Reason",
+        "Applied At",
+    ]
+    _write_header(sheet, headers)
+
+    rows: list[list[Any]] = []
+    for record in imputations:
+        if record.get("kind") == "table_cell":
+            fallback = (
+                f"Table {record.get('table_id')} - row "
+                f"{int(record.get('row') or 0) + 1} - column "
+                f"{int(record.get('column') or 0) + 1}"
+            )
+        else:
+            fallback = (
+                f"{record.get('field_label') or record.get('key') or 'Field'} "
+                f"(page {record.get('page')})"
+            )
+        source = (
+            "Manual entry"
+            if record.get("source") == "manual_user"
+            else "AI-assisted statistics"
+        )
+        row = [
+            result.file_name,
+            record.get("page"),
+            record.get("location") or fallback,
+            record.get("method_label") or record.get("method"),
+            source,
+            record.get("original_value"),
+            record.get("filled_value"),
+            record.get("reason"),
+            record.get("created_at"),
+        ]
+        rows.append(row)
+        sheet.append(row)
+        sheet.cell(row=sheet.max_row, column=7).fill = IMPUTED_FILL
+
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = (
+        f"A1:{get_column_letter(len(headers))}{max(1, len(rows) + 1)}"
+    )
+    _set_widths(sheet, headers, rows)
+
+
 def _render_review_sheet(
     workbook: Workbook,
     result: DocumentResult,
@@ -231,6 +302,9 @@ def build_workbook(
         )
 
     _render_review_sheet(workbook, result, all_issues, schema)
+    imputations = report.get("imputations") or []
+    if imputations:
+        _render_imputation_sheet(workbook, result, imputations)
     return workbook
 
 

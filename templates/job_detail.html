@@ -27,6 +27,11 @@
           <svg class="icon" aria-hidden="true"><use href="#i-{{ document_type.icon }}"></use></svg>
           {{ document_type.label }}{% if document_type.confidence_pct is not none %} · {{ document_type.confidence_pct }}%{% endif %}
         </span>
+      {% elif job.status in ('queued', 'processing') %}
+        <span class="status-chip status-chip--slate" title="Document type pending">
+          <svg class="icon icon--spin" aria-hidden="true"><use href="#i-loader"></use></svg>
+          Detecting type…
+        </span>
       {% endif %}
       {% if job.is_sample %}
         <span class="sample-badge">Sample</span>
@@ -57,7 +62,7 @@
       </div>
       <progress class="progress progress--large" id="job-progress" value="{{ job.progress }}" max="100">{{ job.progress }}%</progress>
       <div class="processing-meta">
-        <span id="job-stage">{% if job.status == 'queued' %}Queued{% else %}{{ 'Uploading the consented copy' if processing_mode == 'online' else 'Validating the document' }}{% endif %}</span>
+        <span id="job-stage">{% if job.status == 'queued' %}Queued{% else %}{{ 'Uploading to the connected service' if processing_mode == 'online' else 'Validating the document' }}{% endif %}</span>
         <span id="job-pages">{% if job.pages %}{{ job.pages }} page{% if job.pages != 1 %}s{% endif %}{% else %}Preparing pages{% endif %}</span>
       </div>
       <ol class="pipeline-steps" aria-label="Processing stages">
@@ -175,14 +180,20 @@
             </div>
           </div>
           <dl class="info-list info-list--summary">
+            {% if result and document_type %}
+              <div><dt>Document type</dt><dd>{{ document_type.label }}{% if document_type.confidence_pct is not none %} · {{ document_type.confidence_pct }}%{% endif %}</dd></div>
+            {% endif %}
             <div><dt>Words found</dt><dd>{{ pages|map(attribute='word_count')|sum }}</dd></div>
             <div><dt>Overall score</dt><dd>{{ confidence_label }}</dd></div>
             <div><dt>Text sources</dt><dd>{% if processing_mode == 'online' %}Connected service{% else %}{{ pages|selectattr('engine', 'equalto', 'embedded')|list|length }} embedded · {{ pages|rejectattr('engine', 'equalto', 'embedded')|list|length }} OCR{% endif %}</dd></div>
             <div><dt>Status</dt><dd>{{ meta.label }}</dd></div>
           </dl>
+          {% if result and document_type.is_unknown %}
+            <p class="muted detail-type-note">The type check found no match for Invoice, Receipt, Evaluation sheet, Prescription, Form, Financial statement or Data table, so this file is marked Unknown type. It is still fully usable in Review &amp; export.</p>
+          {% endif %}
           <div class="phase-note phase-note--lilac">
             <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg></span>
-            <p>{% if processing_mode == 'online' %}Fields and tables were extracted by the connected service after your explicit consent. Open the review workspace to correct values, map columns and export the workbook.{% else %}Fields and tables are extracted automatically. Open the review workspace to correct values, map columns and export the workbook.{% endif %}</p>
+            <p>{% if processing_mode == 'online' %}Fields and tables were extracted by the connected service. Open the review workspace to correct values, map columns and export the workbook.{% else %}Fields and tables are extracted automatically. Open the review workspace to correct values, map columns and export the workbook.{% endif %}</p>
           </div>
           {% if result and job.status in ('review', 'exported') %}
             <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
@@ -208,7 +219,6 @@
             <div><dt>Uploaded</dt><dd>{{ created_label }}</dd></div>
             <div><dt>Pipeline</dt><dd>{{ 'Connected service' if processing_mode == 'online' else 'Built-in' }}</dd></div>
             {% if processing_mode == 'online' %}
-              <div><dt>Consent</dt><dd>{{ job.consent_at|datetime_display if job.consent_at else 'Recorded at upload' }}</dd></div>
               <div><dt>Service host</dt><dd class="info-list__path">{{ remote_host or 'Not configured' }}</dd></div>
             {% endif %}
             <div><dt>Result contract</dt><dd>DocumentResult v{{ result.contract_version if result else '1.0' }}</dd></div>

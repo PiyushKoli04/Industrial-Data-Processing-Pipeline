@@ -35,19 +35,14 @@
     ? Math.max(1, Math.min(maxMb, remoteMaxMb || maxMb))
     : maxMb;
   const maxBytes = effectiveMaxMb * 1024 * 1024;
-  const consentCheckbox = document.getElementById("online-consent");
   const MAX_FILES = 10;
   let selectedFiles = [];
 
   function defaultUploadNote() {
     if (isOnline) {
-      return `PDF, JPG, PNG, TIF or TIFF · up to ${effectiveMaxMb} MB per file · sent to the connected service only after consent.`;
+      return `PDF, JPG, PNG, TIF or TIFF · up to ${effectiveMaxMb} MB per file · sent to the connected service for processing.`;
     }
     return `PDF, JPG, PNG, TIF or TIFF · up to ${effectiveMaxMb} MB per file · processed inside the app.`;
-  }
-
-  function consentGiven() {
-    return !isOnline || Boolean(consentCheckbox?.checked);
   }
 
   const STATUS = {
@@ -110,6 +105,12 @@
     const href = escapeHtml(job.href || `/jobs/${job.id}`);
     const fileName = escapeHtml(job.file_name);
     const progressFoot = footMarkup(job);
+    const typeChip = job.document_type_label
+      ? `<span class="job-type-chip status-chip status-chip--${escapeHtml(job.document_type_tone || "slate")}" title="Detected document type">
+          ${icon(job.document_type_icon || "file")}
+          ${escapeHtml(job.document_type_label)}${job.document_type_confidence_pct != null ? ` · ${escapeHtml(String(job.document_type_confidence_pct))}%` : ""}
+        </span>`
+      : "";
 
     return `
       <article class="job-card job-card--${escapeHtml(meta.tone)}" data-job-id="${escapeHtml(job.id)}">
@@ -126,6 +127,7 @@
           <div class="job-card__copy">
             <h3>${fileName}</h3>
             <p>${Number(job.pages)} ${pageLabel} <span aria-hidden="true">·</span> ${escapeHtml(job.confidence_label || "No score")}</p>
+            ${typeChip}
           </div>
         </div>
         <div class="job-card__foot">${progressFoot}</div>
@@ -274,11 +276,8 @@
     const count = selectedFiles.length;
     if (startUpload) {
       startUpload.hidden = count === 0;
-      startUpload.disabled = count === 0 || !consentGiven();
-      startUpload.title =
-        count > 0 && !consentGiven()
-          ? "Tick the consent box before uploading."
-          : "";
+      startUpload.disabled = count === 0;
+      startUpload.title = "";
     }
     if (clearFiles) clearFiles.hidden = count === 0;
     if (uploadCount) {
@@ -343,16 +342,6 @@
 
   async function uploadSelectedFiles() {
     if (!selectedFiles.length) return;
-    if (!consentGiven()) {
-      uploadNote.textContent =
-        "Connected processing needs your explicit consent before any upload. Tick the consent box first.";
-      window.DocuSheet?.showToast(
-        "Tick the consent box before uploading in Connected mode.",
-        "error"
-      );
-      if (consentCheckbox) consentCheckbox.focus();
-      return;
-    }
     if (startUpload) {
       startUpload.disabled = true;
       startUpload.innerHTML = '<svg class="icon icon--spin" aria-hidden="true"><use href="#i-loader"></use></svg><span>Uploading…</span>';
@@ -362,7 +351,6 @@
 
     const body = new FormData();
     selectedFiles.forEach((file) => body.append("files", file, file.name));
-    if (isOnline) body.append("consent", "1");
 
     try {
       const response = await window.DocuSheet.apiFetch("/api/documents", {
@@ -400,24 +388,12 @@
       window.DocuSheet?.showToast(error.message || "The upload failed.", "error");
       if (selectedFiles.length) {
         if (startUpload) {
-          startUpload.disabled = !consentGiven();
+          startUpload.disabled = false;
           startUpload.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg><span>Upload ${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"}</span>`;
         }
       }
       if (chooseButton) chooseButton.disabled = false;
     }
-  }
-
-  if (consentCheckbox) {
-    consentCheckbox.addEventListener("change", () => {
-      renderSelectedFiles();
-      if (consentCheckbox.checked && selectedFiles.length) {
-        uploadNote.textContent = `${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"} ready. Consent is recorded for this upload.`;
-      } else if (!consentCheckbox.checked && selectedFiles.length) {
-        uploadNote.textContent =
-          "Consent is required before these files can be sent to the connected service.";
-      }
-    });
   }
 
   if (chooseButton && fileInput) {

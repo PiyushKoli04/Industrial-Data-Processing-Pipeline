@@ -42,27 +42,7 @@
         </div>
         <input id="file-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff" multiple hidden>
         <ul class="file-selection" id="file-selection" aria-live="polite"></ul>
-        {% if processing_mode == 'online' %}
-          <div class="consent-panel" data-consent-panel>
-            <label class="consent-check" for="online-consent">
-              <input id="online-consent" type="checkbox" data-online-consent>
-              <span>
-                <strong>I consent to this upload.</strong>
-                The selected files will be sent over HTTPS to
-                <strong>{{ remote_host or 'the configured service' }}</strong>
-                for processing. The service does not log document names or
-                contents and deletes the upload
-                {% if remote_retention_hours and remote_retention_hours > 0 %}
-                  within {{ remote_retention_hours }} hour(s)
-                {% else %}
-                  immediately after processing
-                {% endif %}.
-              </span>
-            </label>
-            <p class="consent-note">Nothing is uploaded until you tick this box. If the connected service fails, this app will ask you before switching to the built-in reader.</p>
-          </div>
-        {% endif %}
-        <p class="upload-card__note" id="upload-note" aria-live="polite">PDF, JPG, PNG, TIF or TIFF · up to {{ [max_upload_mb, remote_max_upload_mb]|min if processing_mode == 'online' else max_upload_mb }} MB per file · {{ 'sent to the connected service after consent' if processing_mode == 'online' else 'processed inside the app' }}.</p>
+        <p class="upload-card__note" id="upload-note" aria-live="polite">PDF, JPG, PNG, TIF or TIFF · up to {{ [max_upload_mb, remote_max_upload_mb]|min if processing_mode == 'online' else max_upload_mb }} MB per file · {{ 'sent to the connected service for processing' if processing_mode == 'online' else 'processed inside the app' }}.</p>
       </div>
       <div class="upload-card__art" aria-hidden="true">
         <svg class="hero-art" viewBox="0 0 320 280" fill="none">

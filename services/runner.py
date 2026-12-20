@@ -22,9 +22,11 @@ from db import (
     update_job_record,
 )
 from schemas import DocumentResult, PageResult
+from services.ingestion import IngestionError
 from services.ocr import get_engine
+from services.previews import write_page_previews
 from services.schema_suggester import generate_schema_suggestion
-from services.storage import safe_job_dir, safe_join
+from services.storage import StorageError, safe_job_dir, safe_join
 from services.suggestion_store import write_suggestion
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docu-sheet-worker")
@@ -179,6 +181,23 @@ def _process_online(
 
     update_job_record(connection, job_id, progress=12)
     result = adapter.process(payload, job["file_name"], job_id=job_id)
+    try:
+        # The source upload is still local. Render previews from it so
+        # Connected-mode jobs show the same page viewer as Standard mode.
+        pages_dir = safe_job_dir(app.config["PATHS"]["pages"], job_id)
+        write_page_previews(
+            source_path,
+            str(job.get("file_ext") or ""),
+            pages_dir,
+            dpi=int(app.config.get("OCR_DPI", 300)),
+            max_pages=max(1, len(result.pages)),
+        )
+    except (IngestionError, StorageError, OSError, ValueError, RuntimeError) as exc:
+        app.logger.warning(
+            "Page previews could not be generated for job %s (%s).",
+            job_id,
+            type(exc).__name__,
+        )
     update_job_record(
         connection,
         job_id,
@@ -224,6 +243,8 @@ def process_job(app: Flask, job_id: str) -> None:
             error=None,
             processing_mode=mode,
             fallback_available=0,
+            document_type=None,
+            document_type_confidence=None,
         )
 
         upload_dir = safe_job_dir(paths["uploads"], job_id)
@@ -288,6 +309,8 @@ def process_job(app: Flask, job_id: str) -> None:
             result_path=result_path,
             error=None,
             fallback_available=0,
+            document_type=result.document_type.label,
+            document_type_confidence=result.document_type.confidence,
         )
     except AdapterError as exc:
         fallback = mode == "online" and exc.fallback_allowed
