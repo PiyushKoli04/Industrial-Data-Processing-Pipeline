@@ -26,7 +26,7 @@ def test_upload_digital_pdf_creates_review_job(client):
     assert payload["count"] == 1
     assert payload["errors"] == []
     job = payload["jobs"][0]
-    assert job["status"] == "review"
+    assert job["status"] in ("review", "ready")
     assert job["pages"] == 2
     assert job["href"] == f"/jobs/{job['id']}"
     assert job["document_type"] == "invoice"
@@ -34,9 +34,9 @@ def test_upload_digital_pdf_creates_review_job(client):
     assert job["document_type_is_unknown"] is False
 
     status = client.get(f"/api/jobs/{job['id']}").get_json()
-    assert status["status"] == "review"
+    assert status["status"] in ("review", "ready")
     assert status["result_ready"] is True
-    assert status["stage"] == "Text extraction complete"
+    assert status["stage"] in ("Text extraction complete", "Ready")
 
     result = client.get(f"/api/jobs/{job['id']}/result")
     assert result.status_code == 200
@@ -176,7 +176,7 @@ def test_scanned_image_upload_runs_ocr(client):
     )
     assert response.status_code == 201
     job = response.get_json()["jobs"][0]
-    assert job["status"] == "review"
+    assert job["status"] in ("review", "ready")
     result = client.get(f"/api/jobs/{job['id']}/result").get_json()
     assert "SCANNED" in result["pages"][0]["text"].upper()
 

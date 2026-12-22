@@ -7,7 +7,7 @@ from typing import Any
 
 from flask import current_app, g
 
-STATUS_ORDER = ["queued", "processing", "review", "exported", "failed", "expired"]
+STATUS_ORDER = ["queued", "processing", "review", "ready", "exported", "failed", "expired"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     stored_name TEXT,
     file_ext TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'queued'
-        CHECK (status IN ('queued', 'processing', 'review', 'exported', 'failed', 'expired')),
+        CHECK (status IN ('queued', 'processing', 'review', 'ready', 'exported', 'failed', 'expired')),
     progress INTEGER NOT NULL DEFAULT 0,
     pages INTEGER NOT NULL DEFAULT 0,
     confidence REAL,
@@ -29,7 +29,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     fallback_available INTEGER NOT NULL DEFAULT 0,
     consent_at TEXT,
     document_type TEXT,
-    document_type_confidence REAL
+    document_type_confidence REAL,
+    stage TEXT,
+    page_current INTEGER NOT NULL DEFAULT 0,
+    page_total INTEGER NOT NULL DEFAULT 0,
+    error_message TEXT,
+    review_status TEXT NOT NULL DEFAULT 'needs_review',
+    auto_approved INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs (created_at DESC);
@@ -96,6 +103,13 @@ _JOB_COLUMN_MIGRATIONS = {
     "consent_at": "TEXT",
     "document_type": "TEXT",
     "document_type_confidence": "REAL",
+    "stage": "TEXT",
+    "page_current": "INTEGER NOT NULL DEFAULT 0",
+    "page_total": "INTEGER NOT NULL DEFAULT 0",
+    "error_message": "TEXT",
+    "review_status": "TEXT NOT NULL DEFAULT 'needs_review'",
+    "auto_approved": "INTEGER NOT NULL DEFAULT 0",
+    "version": "INTEGER NOT NULL DEFAULT 1",
 }
 
 
@@ -140,8 +154,9 @@ def create_job(
         """
         INSERT INTO jobs (
             id, file_name, stored_name, file_ext, status, progress, pages,
-            created_at, updated_at, is_sample, processing_mode, consent_at
-        ) VALUES (?, ?, ?, ?, 'queued', 0, 0, ?, ?, 0, ?, ?)
+            created_at, updated_at, is_sample, processing_mode, consent_at,
+            stage, page_current, page_total, error_message, review_status, auto_approved
+        ) VALUES (?, ?, ?, ?, 'queued', 0, 0, ?, ?, 0, ?, ?, 'uploaded', 0, 0, NULL, 'needs_review', 0)
         """,
         (
             job_id,
@@ -169,11 +184,18 @@ _UPDATE_FIELDS = {
     "updated_at",
     "result_path",
     "error",
+    "error_message",
     "processing_mode",
     "fallback_available",
     "consent_at",
     "document_type",
     "document_type_confidence",
+    "stage",
+    "page_current",
+    "page_total",
+    "review_status",
+    "auto_approved",
+    "version",
 }
 
 
@@ -244,6 +266,7 @@ def _like_escape(value: str) -> str:
 def list_jobs(
     date_str: str | None = None,
     search: str | None = None,
+    status: str | None = None,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
     where: list[str] = []
@@ -256,6 +279,10 @@ def list_jobs(
     if search:
         where.append("file_name LIKE ? ESCAPE '~'")
         params.append(f"%{_like_escape(search)}%")
+
+    if status and status in STATUS_ORDER:
+        where.append("status = ?")
+        params.append(status)
 
     sql = "SELECT * FROM jobs"
     if where:

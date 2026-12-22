@@ -36,6 +36,9 @@
     {% elif job.status == 'review' %}
       <span class="job-hint">View text</span>
       <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+    {% elif job.status == 'ready' %}
+      <span class="job-hint job-hint--ready">Ready for download</span>
+      <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
     {% elif job.status == 'exported' %}
       <span class="job-hint">Workbook ready</span>
       <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>

@@ -29,10 +29,10 @@
         <h2 id="upload-title">Paper in.<br>Spreadsheet out.</h2>
         <p>Drop PDF, JPG, PNG, TIF or TIFF files. Each file becomes its own job. You review every field before anything is exported.</p>
         <div class="upload-card__actions">
-          <button class="btn btn--dark" id="choose-files" type="button">
+          <label class="btn btn--dark" for="file-input" id="choose-files">
             <svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>
             Choose files
-          </button>
+          </label>
           <button class="btn btn--light" id="start-upload" type="button" hidden>
             <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
             <span id="upload-count">Upload</span>
@@ -137,6 +137,31 @@
       <span class="section-meta"><span id="documents-count">{{ jobs|length }}</span> <span id="documents-count-label">document{% if jobs|length != 1 %}s{% endif %}</span></span>
     </div>
 
+    <div class="status-filters">
+      <button class="status-pill status-pill--all is-active" data-status="" aria-pressed="true" aria-label="Show all jobs">
+        <span>All</span> <span class="status-count">5</span>
+      </button>
+      <button class="status-pill" data-status="processing" aria-pressed="false" aria-label="Show processing jobs">
+        <span>Processing</span> <span class="status-count">0</span>
+      </button>
+      <button class="status-pill" data-status="review" aria-pressed="false" aria-label="Show needs review jobs">
+        <span>Needs review</span> <span class="status-count">0</span>
+      </button>
+      <button class="status-pill" data-status="ready" aria-pressed="false" aria-label="Show ready jobs">
+        <span>Ready</span> <span class="status-count">0</span>
+      </button>
+      <button class="status-pill" data-status="failed" aria-pressed="false" aria-label="Show failed jobs">
+        <span>Failed</span> <span class="status-count">0</span>
+      </button>
+    </div>
+
+    <div class="documents-grid-filter">
+      <input type="text" id="doc-search-grid" class="search-field" placeholder="Search by filename..." autocomplete="off">
+      <button class="search-clear" id="doc-search-clear" type="button" aria-label="Clear search" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+      </button>
+    </div>
+
     <div class="documents-grid" id="documents-grid">
       {% for job in jobs %}
         {% include "partials/job_card.html" %}
@@ -174,6 +199,28 @@
         <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
         Try again
       </button>
+    </div>
+
+    <div id="batch-action-bar" class="batch-action-bar" hidden role="status" aria-live="polite">
+      <div class="batch-action-bar__select">
+        <input type="checkbox" id="select-all" class="select-all">
+        <label for="select-all" class="sr-only">Select all jobs</label>
+        <span id="batch-count">0 selected</span>
+      </div>
+      <div class="batch-action-bar__actions">
+        <button class="btn btn--light btn--small" data-action="export-batch" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+          Export selected
+        </button>
+        <button class="btn btn--light btn--small" data-action="merge-batch" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-merge"></use></svg>
+          Merge into one workbook
+        </button>
+        <button class="btn btn--light btn--small" data-action="delete-batch" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-delete"></use></svg>
+          Delete
+        </button>
+      </div>
     </div>
 
     <noscript>

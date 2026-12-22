@@ -32,6 +32,31 @@ def test_validate_exposes_an_unapproved_suggestion(client, app):
     assert payload["suggestion"]["requested_source"] == "rules"
     assert payload["suggestion"]["schema"]["sheets"]
     assert payload["summary"]["records"] == 0
+    preview = payload["suggested_preview"]
+    assert preview["summary"]["records"] == 3
+    assert {record["sheet"] for record in preview["records"]} == {
+        "Extracted data",
+        "Table 1",
+    }
+
+
+def test_approved_schema_clears_the_unapproved_preview(client, app):
+    result = make_result(with_schema=False)
+    seed_result(app, result)
+    suggestion = _seed_suggestion(app, result)
+    token = csrf_token(client)
+
+    approved = client.post(
+        f"/api/jobs/{result.job_id}/schema",
+        json={"schema": suggestion.suggested_schema.model_dump(mode="json")},
+        headers={"X-CSRF-Token": token},
+    )
+    assert approved.status_code == 200
+    payload = approved.get_json()
+    assert payload["schema_status"] == "approved"
+    assert payload["suggested_preview"] is None
+    assert payload["summary"]["records"] == 3
+    assert len(payload["records"]) == 3
 
 
 def test_export_is_blocked_until_the_schema_is_approved(client, app):

@@ -7,7 +7,7 @@ from pathlib import Path
 from flask import Blueprint, abort, current_app, redirect, render_template, url_for
 
 from config import BASE_DIR
-from db import get_day_counts, get_job, get_stats, list_jobs, list_templates
+from db import get_db, get_day_counts, get_job, get_stats, list_jobs, list_templates, get_setting
 from services.classifier import check_training_readiness
 from services.formatting import (
     confidence_label,
@@ -27,6 +27,11 @@ bp = Blueprint("pages", __name__)
 def _today_label() -> str:
     today = date.today()
     return f"{today.strftime('%A')}, {today.day} {today.strftime('%B')}"
+
+
+def _get_setting(key: str, default: str | None = None) -> str | None:
+    from db import get_setting as _get_setting_direct
+    return _get_setting_direct(get_db(), key, default)
 
 
 def _week_days() -> list[dict[str, object]]:
@@ -406,5 +411,6 @@ def settings():
             ),
             "data_dir": current_app.config["DATA_DIR"],
             "version": current_app.config["APP_VERSION"],
+            "auto_approve": _get_setting("auto_approve", "1"),
         },
     )

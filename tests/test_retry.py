@@ -35,12 +35,12 @@ def test_retry_reprocesses_a_failed_job_from_the_stored_name(app, client):
 
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload["status"] == "review"
+    assert payload["status"] in ("review", "ready")
     assert payload["result_ready"] is True
     with app.app_context():
         stored = get_job(job_id)
     assert stored is not None
-    assert stored["status"] == "review"
+    assert stored["status"] in ("review", "ready")
     assert stored["error"] is None
 
 

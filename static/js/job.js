@@ -58,7 +58,7 @@
           }
         }
 
-        if (data.status === "review" || data.status === "failed" || data.status === "exported") {
+        if (data.status === "review" || data.status === "ready" || data.status === "failed" || data.status === "exported" || data.status === "expired") {
           window.location.reload();
           return;
         }

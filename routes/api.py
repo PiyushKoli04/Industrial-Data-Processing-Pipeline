@@ -13,7 +13,16 @@ from pydantic import ValidationError
 from werkzeug.utils import secure_filename
 
 from adapters import AdapterError, RemoteAdapter
-from db import create_job, get_db, get_job, list_jobs, update_job
+from db import (
+    create_job,
+    get_db,
+    get_job,
+    get_setting,
+    list_jobs,
+    set_setting,
+    update_job,
+    update_job_record,
+)
 from schemas import DocumentResult, OutputSchema
 from services.excel_generator import export_workbook
 from services.formatting import job_to_dict
@@ -358,13 +367,17 @@ def jobs():
     if len(search) > 100:
         return _json_error("Search text must be 100 characters or fewer.")
 
-    rows = list_jobs(date_str=date_param or None, search=search or None, limit=50)
+    status_param = (request.args.get("status") or "").strip()
+    if status_param and status_param not in ["queued", "processing", "review", "ready", "exported", "failed", "expired"]:
+        return _json_error("Invalid status filter.")
+
+    rows = list_jobs(date_str=date_param or None, search=search or None, status=status_param or None, limit=50)
     payload = [job_to_dict(row) for row in rows]
     return jsonify(
         {
             "jobs": payload,
             "count": len(payload),
-            "filters": {"date": date_param or None, "search": search or None},
+            "filters": {"date": date_param or None, "search": search or None, "status": status_param or None},
         }
     )
 
@@ -547,6 +560,7 @@ def _imputation_payload(result: DocumentResult) -> dict:
 def _validation_payload(
     result: DocumentResult,
     schema: OutputSchema | None,
+    version: int | None = None,
 ) -> dict:
     available_fields, available_tables = _available_sources(result)
     suggestion = _suggestion_payload(result)
@@ -559,9 +573,11 @@ def _validation_payload(
     payload = {
         "job_id": result.job_id,
         "file_name": result.file_name,
+        "version": version if version is not None else 1,
         "schema": schema.model_dump(mode="json") if schema is not None else None,
         "schema_status": schema_status,
         "suggestion": suggestion,
+        "suggested_preview": None,
         "available_fields": available_fields,
         "available_tables": available_tables,
         "records": [],
@@ -575,6 +591,24 @@ def _validation_payload(
         **_imputation_payload(result),
     }
     if schema is None:
+        if suggestion is not None and suggestion.get("schema"):
+            try:
+                suggested_schema = OutputSchema.model_validate(suggestion["schema"])
+            except ValidationError:
+                suggested_schema = None
+            if suggested_schema is not None:
+                preview = validate_result(
+                    result,
+                    suggested_schema,
+                    low_confidence_threshold=float(
+                        current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+                    ),
+                )
+                payload["suggested_preview"] = {
+                    "records": preview.records,
+                    "issues": preview.issues,
+                    "summary": preview.summary(),
+                }
         return payload
 
     report = validate_result(
@@ -613,13 +647,27 @@ def update_records(job_id: str):
     if result is None:
         return _json_error("The extracted result is not available.", 409)
 
+    current_version = job.get("version", 1)
+
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
-        return _json_error("Send a JSON object with field or table edits.")
+        return _json_error("Send a JSON object with field or table edits.", 400)
+
+    if "version" in payload:
+        client_version = payload.get("version")
+        if client_version is not None and client_version < current_version:
+            return _json_error(
+                "Version conflict: the record was modified elsewhere. Refresh to get the latest state.",
+                409,
+            )
+        new_version = int(client_version or current_version) + 1
+    else:
+        new_version = current_version + 1
+
     field_edits = payload.get("fields") or []
     cell_edits = payload.get("cells") or []
     if not isinstance(field_edits, list) or not isinstance(cell_edits, list):
-        return _json_error("Field and cell edits must be lists.")
+        return _json_error("Field and cell edits must be lists.", 400)
 
     pages = {page.page_number: page for page in result.pages}
     tables = {
@@ -680,9 +728,10 @@ def update_records(job_id: str):
     data_dir = current_app.config["DATA_DIR"]
     pruned = prune_stale_imputations(result, load_imputations(data_dir, job_id))
     write_imputations(data_dir, job_id, pruned)
+    update_job_record(get_db(), job_id, version=new_version)
     if job["status"] in {"review", "exported"}:
         update_job(job_id, status="review")
-    return jsonify(_validation_payload(result, result.proposed_schema))
+    return jsonify(_validation_payload(result, result.proposed_schema, new_version))
 
 
 @bp.get("/jobs/<job_id>/imputation")
@@ -744,7 +793,26 @@ def validate_job(job_id: str):
     result = _load_document(job)
     if result is None:
         return _json_error("The extracted result is not available.", 409)
-    return jsonify(_validation_payload(result, result.proposed_schema))
+    return jsonify(_validation_payload(result, result.proposed_schema, job.get("version", 1)))
+
+
+@bp.get("/settings")
+def get_settings():
+    return jsonify({
+        "auto_approve": get_setting(get_db(), "auto_approve", "1"),
+    })
+
+
+@bp.put("/settings")
+def update_settings():
+    payload = request.get_json(silent=True) or {}
+    key = payload.get("key")
+    value = payload.get("value")
+    if not key or not isinstance(value, bool):
+        return _json_error("Send {key: string, value: boolean}.")
+    set_setting(get_db(), key, "1" if value else "0")
+    get_db().commit()
+    return jsonify({"key": key, "value": value})
 
 
 @bp.post("/jobs/<job_id>/schema")
@@ -1234,4 +1302,190 @@ def verified_records_delete(record_id: str):
     if not deleted:
         return _json_error("Verified record not found.", 404)
     return jsonify({"deleted": True})
+
+
+@bp.post("/jobs/export-batch")
+def export_batch_jobs():
+    """Export multiple jobs as a zip of individual XLSX files."""
+    payload = request.get_json(silent=True) or {}
+    job_ids = payload.get("job_ids", [])
+    if not isinstance(job_ids, list) or not job_ids:
+        return _json_error("Send a list of job_ids to export.", 400)
+    if len(job_ids) > 50:
+        return _json_error("Export at most 50 jobs at a time.", 400)
+
+    import tempfile
+    import zipfile
+    from io import BytesIO
+
+    from services.validation import validate_result
+
+    files_data = []
+    for job_id in job_ids:
+        job = get_job(job_id)
+        if job is None:
+            continue
+        result = _load_document(job)
+        if result is None or result.proposed_schema is None:
+            continue
+
+        schema = result.proposed_schema
+        report = validate_result(
+            result,
+            schema,
+            low_confidence_threshold=float(
+                current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+            ),
+        )
+
+        buffer = BytesIO()
+        from services.excel_generator import export_workbook
+        from pathlib import Path
+
+        export_path = Path(current_app.config["PATHS"]["exports"]) / f"batch_{job_id}.xlsx"
+        export_workbook(
+            export_path,
+            result,
+            schema,
+            {
+                "records": report.records,
+                "issues": report.issues,
+                "summary": report.summary(),
+            },
+            low_confidence_threshold=float(
+                current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+            ),
+        )
+        buffer = BytesIO()
+        with open(export_path, "rb") as f:
+            buffer.write(f.read())
+        export_path.unlink(missing_ok=True)
+        buffer.seek(0)
+        files_data.append((f"{job['file_name']}.xlsx", buffer))
+
+    if not files_data:
+        return _json_error("No valid jobs to export.", 400)
+
+    zip_buffer = BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in files_data:
+            zf.writestr(name, data.getvalue())
+
+    zip_buffer.seek(0)
+    response = send_file(
+        zip_buffer,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name="docu-batch-export.zip",
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bp.post("/jobs/merge-export")
+def merge_batch_export():
+    """Export multiple jobs merged into one workbook (one sheet per job)."""
+    payload = request.get_json(silent=True) or {}
+    job_ids = payload.get("job_ids", [])
+    if not isinstance(job_ids, list) or not job_ids:
+        return _json_error("Send a list of job_ids to merge export.", 400)
+    if len(job_ids) > 50:
+        return _json_error("Export at most 50 jobs at a time.", 400)
+
+    import tempfile
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from services.validation import validate_result
+
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    workbook.properties.title = "DocuSheet Batch Export"
+    workbook.properties.creator = "DocuSheet"
+
+    headers_font = Font(bold=True)
+
+    for job_id in job_ids:
+        job = get_job(job_id)
+        if job is None:
+            continue
+        result = _load_document(job)
+        if result is None or result.proposed_schema is None:
+            continue
+
+        schema = result.proposed_schema
+        report = validate_result(
+            result,
+            schema,
+            low_confidence_threshold=float(
+                current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+            ),
+        )
+
+        records_by_sheet = {}
+        for record in report.records:
+            records_by_sheet.setdefault(record["sheet"], []).append(record)
+
+        for sheet_spec in schema.sheets:
+            sheet_name = f"{job['file_name'][:20]}_{sheet_spec.name}"
+            if len(sheet_name) > 31:
+                sheet_name = sheet_name[:28] + "..."
+            sheet = workbook.create_sheet(title=sheet_name)
+
+            headers = [column.header for column in sheet_spec.columns]
+            headers = ["Source File", "Source Page"] + headers
+
+            for col_idx, header in enumerate(headers, start=1):
+                cell = sheet.cell(row=1, column=col_idx, value=header)
+                cell.font = headers_font
+
+            sheet_records = records_by_sheet.get(sheet_spec.name, [])
+            for row_idx, record in enumerate(sheet_records, start=2):
+                sheet.cell(row=row_idx, column=1, value=result.file_name)
+                sheet.cell(row=row_idx, column=2, value=record.cells.get("source_page", {}).get("value", ""))
+                for col_idx, column in enumerate(sheet_spec.columns, start=3):
+                    cell_info = record.cells.get(column.key, {})
+                    value = cell_info.get("value")
+                    sheet.cell(row=row_idx, column=col_idx, value=value)
+
+    import shutil
+    from pathlib import Path
+
+    temp_path = Path(current_app.config["PATHS"]["exports"]) / "batch_merged.xlsx"
+    temp_path.parent.mkdir(parents=True, exist_ok=True)
+    workbook.save(str(temp_path))
+    workbook.close()
+
+    response = send_file(
+        temp_path,
+        as_attachment=True,
+        download_name="docu-batch-merged.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bp.post("/jobs/delete-batch")
+def delete_batch_jobs():
+    """Delete multiple jobs."""
+    payload = request.get_json(silent=True) or {}
+    job_ids = payload.get("job_ids", [])
+    if not isinstance(job_ids, list) or not job_ids:
+        return _json_error("Send a list of job_ids to delete.", 400)
+    if len(job_ids) > 50:
+        return _json_error("Delete at most 50 jobs at a time.", 400)
+
+    from services.cleanup import delete_job_files
+
+    deleted = 0
+    for job_id in job_ids:
+        job = get_job(job_id)
+        if job is not None:
+            delete_job_files(job_id, current_app.config["DATA_DIR"])
+            db = get_db()
+            db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            deleted += 1
+
+    db.commit()
+    return jsonify({"deleted": deleted, "count": len(job_ids)})
 

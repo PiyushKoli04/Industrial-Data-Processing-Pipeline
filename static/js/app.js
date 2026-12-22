@@ -236,6 +236,8 @@
     const modeTrigger = event.target.closest("[data-mode-choice]");
     if (modeTrigger) {
       event.preventDefault();
+      // Online mode is a placeholder for a future ML model. It does nothing yet.
+      if (modeTrigger.getAttribute("data-mode-choice") === "online") return;
       changeProcessingMode(modeTrigger);
       return;
     }
@@ -252,6 +254,33 @@
       dialog.close();
     }
   });
+
+  const saveAutoApproveBtn = document.getElementById("save-auto-approve");
+  if (saveAutoApproveBtn) {
+    saveAutoApproveBtn.addEventListener("click", async () => {
+      const toggle = document.getElementById("auto-approve-toggle");
+      const statusEl = document.getElementById("auto-approve-status");
+      if (!toggle) return;
+      saveAutoApproveBtn.disabled = true;
+      if (statusEl) statusEl.textContent = "Saving…";
+      try {
+        const response = await apiFetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ key: "auto_approve", value: Boolean(toggle.checked) })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Could not save setting.");
+        if (statusEl) statusEl.textContent = "Saved.";
+        showToast("Auto-approve setting saved.");
+      } catch (error) {
+        if (statusEl) statusEl.textContent = error.message || "Could not save setting.";
+        showToast(error.message || "Could not save setting.", "error");
+      } finally {
+        saveAutoApproveBtn.disabled = false;
+      }
+    });
+  }
 
   if (dialog) {
     dialog.addEventListener("click", (event) => {

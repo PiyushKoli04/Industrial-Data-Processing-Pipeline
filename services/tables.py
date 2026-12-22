@@ -141,7 +141,10 @@ def _header_above(
     for cursor in range(start_index - 1, -1, -1):
         line = lines[cursor]
         gap = first.bbox[1] - line.bbox[3]
-        if gap > max(80.0, 1.8 * first.height):
+        # Row padding in generated tables is often larger than a line height,
+        # and a wrapped header can put a fragment between the header and the
+        # first data row. Allow a few line heights before giving up.
+        if gap > max(120.0, 3.2 * first.height):
             break
         if gap < -0.5 * first.height:
             continue
@@ -153,6 +156,36 @@ def _header_above(
         if overlap > 0:
             return line
     return None
+
+
+def _header_line_with_fragments(
+    lines: Sequence[TextLine], header_line: TextLine
+) -> TextLine:
+    """Join a header with wrapped fragments directly above or below it."""
+    header_index = next(
+        (index for index, line in enumerate(lines) if line is header_line), None
+    )
+    if header_index is None:
+        return header_line
+    words = list(header_line.words)
+    for direction in (-1, 1):
+        cursor = header_index + direction
+        while 0 <= cursor < len(lines):
+            candidate = lines[cursor]
+            vertically_overlaps = (
+                candidate.bbox[1] <= header_line.bbox[3]
+                and candidate.bbox[3] >= header_line.bbox[1]
+            )
+            if not vertically_overlaps:
+                break
+            if _looks_like_data_line(candidate) or _looks_like_summary(candidate):
+                break
+            words.extend(candidate.words)
+            cursor += direction
+    if len(words) == len(header_line.words):
+        return header_line
+    ordered = sorted(words, key=lambda word: (word.bbox[1], word.bbox[0]))
+    return TextLine(tuple(ordered))
 
 
 def _data_columns(
@@ -175,7 +208,6 @@ def _data_columns(
     numeric_ceiling = (
         max(1.0, 2.2 * median(numeric_widths)) if numeric_widths else None
     )
-
     intervals: list[tuple[float, float]] = []
     heights: list[float] = []
     for line in lines:
@@ -192,6 +224,10 @@ def _data_columns(
                 and _looks_numeric(word.text)
                 and width > numeric_ceiling
                 and len(word.text.strip()) >= 4
+                and not (
+                    header_columns
+                    and len(_overlapping_columns(word, header_columns)) == 1
+                )
             ):
                 continue
             intervals.append((word.bbox[0], word.bbox[2]))
@@ -379,14 +415,15 @@ def _raw_labels(
     labels = []
     for group in groups:
         group.sort(key=lambda word: (word.bbox[1], word.bbox[0]))
-        labels.append(" ".join(word.text for word in group).strip())
+        labels.append(_cell_text_from_words(group))
     return labels
 
 
 def _canonical_header(raw: str, index: int) -> str:
     tokens = _header_tokens(raw)
     if not tokens:
-        return f"Column {index + 1}"
+        cleaned = raw.strip()
+        return cleaned[:60] if cleaned else f"Column {index + 1}"
     if "subject" in tokens and "code" in tokens:
         return "Subject Code"
     if "subject" in tokens:
@@ -516,6 +553,42 @@ def _cluster_positions(
     return [sum(cluster) / len(cluster) for cluster in clusters]
 
 
+def _word_line_positions(
+    scores: np.ndarray, threshold: float, filled_thickness: int
+) -> tuple[list[float], list[tuple[int, int]]]:
+    """Locate thin lines and the edges of solid filled bands.
+
+    A dark header band is seen as a single thick run by a projection profile.
+    Averaging that run would put the line through the middle of the header and
+    eat the first row, so a thick run contributes its top and bottom edges
+    instead. Thin runs are ordinary ruled lines and collapse to their centre.
+    """
+    positions: list[float] = []
+    filled_runs: list[tuple[int, int]] = []
+    start: int | None = None
+    for index in range(len(scores) + 1):
+        active = index < len(scores) and scores[index] >= threshold
+        if active and start is None:
+            start = index
+        elif not active and start is not None:
+            end = index - 1
+            if end - start + 1 >= filled_thickness:
+                filled_runs.append((start, end))
+                positions.extend((float(start), float(end)))
+            else:
+                positions.append((start + end) / 2.0)
+            start = None
+
+    positions.sort()
+    merged: list[float] = []
+    for position in positions:
+        if merged and position - merged[-1] <= 1.5:
+            merged[-1] = (merged[-1] + position) / 2.0
+        else:
+            merged.append(position)
+    return merged, filled_runs
+
+
 def _ruled_groups(gray: np.ndarray) -> list[list[_Rect]]:
     """Find ruled table cells from connected grid-line components.
 
@@ -524,9 +597,16 @@ def _ruled_groups(gray: np.ndarray) -> list[list[_Rect]]:
     column boundaries even when glyph contours touch the cell borders.
     """
     height, width = gray.shape[:2]
-    binary = cv2.threshold(
+    otsu_threshold, binary = cv2.threshold(
         gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
-    )[1]
+    )
+    # Otsu adapts to the text, but pale grid lines (common in generated PDFs)
+    # can sit well above its threshold. Take the lighter of Otsu and a margin
+    # below the page background so those rules are included too.
+    background = float(np.percentile(gray, 95))
+    cutoff = max(float(otsu_threshold), min(242.0, background - 18.0))
+    if cutoff > otsu_threshold:
+        _, binary = cv2.threshold(gray, cutoff, 255, cv2.THRESH_BINARY_INV)
 
     horizontal_kernel = cv2.getStructuringElement(
         cv2.MORPH_RECT, (max(20, width // 24), 1)
@@ -541,6 +621,7 @@ def _ruled_groups(gray: np.ndarray) -> list[list[_Rect]]:
     count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(grid, 8)
     page_area = float(width * height)
     minimum_area = max(120.0, page_area * 0.00005)
+    filled_thickness = max(6, int(round(10 * (max(height, width) / 1800.0))))
 
     groups: list[list[_Rect]] = []
     for label in range(1, count):
@@ -559,19 +640,18 @@ def _ruled_groups(gray: np.ndarray) -> list[list[_Rect]]:
         row_scores = horizontal_crop.sum(axis=1) / 255.0
         column_scores = vertical_crop.sum(axis=0) / 255.0
 
-        row_positions = _cluster_positions(
-            [
-                index
-                for index, score in enumerate(row_scores)
-                if score >= max(20.0, component_width * 0.3)
-            ]
+        row_positions, filled_rows = _word_line_positions(
+            row_scores, max(20.0, component_width * 0.3), filled_thickness
         )
-        column_positions = _cluster_positions(
-            [
-                index
-                for index, score in enumerate(column_scores)
-                if score >= max(20.0, component_height * 0.3)
-            ]
+        # Solid bands are not vertical lines: exclude them when measuring
+        # column coverage. Their horizontal boundaries were added above.
+        if filled_rows:
+            body_vertical = vertical_crop.copy()
+            for top, bottom in filled_rows:
+                body_vertical[top : bottom + 1, :] = 0
+            column_scores = body_vertical.sum(axis=0) / 255.0
+        column_positions, _ = _word_line_positions(
+            column_scores, max(20.0, component_height * 0.3), filled_thickness
         )
         if len(row_positions) < 2 or len(column_positions) < 2:
             continue
@@ -606,13 +686,53 @@ def _nearest_index(value: float, centers: Sequence[float]) -> int:
     return min(range(len(centers)), key=lambda index: abs(centers[index] - value))
 
 
-def _words_in_rect(words: Sequence[Word], rect: _Rect) -> list[Word]:
+def _words_in_rect(
+    words: Sequence[Word], rect: _Rect, scale: float = 1.0
+) -> list[Word]:
+    x0 = rect.x / scale
+    y0 = rect.y / scale
+    x1 = rect.x1 / scale
+    y1 = rect.y1 / scale
     selected = []
     for word in words:
         center_x, center_y = bbox_center(word.bbox)
-        if rect.x <= center_x <= rect.x1 and rect.y <= center_y <= rect.y1:
+        if x0 <= center_x <= x1 and y0 <= center_y <= y1:
             selected.append(word)
     return sorted(selected, key=lambda word: (word.bbox[1], word.bbox[0]))
+
+
+def _cell_text_from_words(words: Sequence[Word]) -> str:
+    """Join cell words, repairing a word wrapped across two OCR lines."""
+    if not words:
+        return ""
+    visual_lines = group_lines(words)
+    if not visual_lines:
+        return ""
+    text = ""
+    for line in visual_lines:
+        line_text = " ".join(word.text for word in line.words).strip()
+        if not line_text:
+            continue
+        if not text:
+            text = line_text
+            continue
+        previous = text.rsplit(" ", 1)[-1]
+        parts = line_text.split(" ", 1)
+        first = parts[0]
+        if (
+            len(parts) == 1
+            and len(previous) >= 4
+            and 1 <= len(first) <= 3
+            and previous[-1].isalpha()
+            and previous[-1].islower()
+            and first.isalpha()
+            and first.islower()
+        ):
+            # Narrow header columns can split "Mathemati / cs" mid-word.
+            text += first
+        else:
+            text += " " + line_text
+    return text
 
 
 def _cell_from_rect(
@@ -621,8 +741,8 @@ def _cell_from_rect(
     page_number: int,
     scale: float,
 ) -> TableCell:
-    inside = _words_in_rect(words, rect)
-    text = " ".join(word.text for word in inside).strip()
+    inside = _words_in_rect(words, rect, scale)
+    text = _cell_text_from_words(inside)
     confidence = (
         sum(word.confidence for word in inside) / len(inside) if inside else None
     )
@@ -771,7 +891,7 @@ def _fallback_table(
     if len(lines) < 2:
         return None
 
-    best: tuple[int, int, int, list[TextLine]] | None = None
+    best: tuple[tuple[int, ...], list[TextLine], TextLine | None, int] | None = None
     index = 0
     while index < len(lines):
         line = lines[index]
@@ -785,27 +905,49 @@ def _fallback_table(
             and 2 <= len(lines[cursor].words) <= 8
             and not _looks_like_summary(lines[cursor])
             and lines[cursor].bbox[1] - run[-1].bbox[3]
-            <= max(80.0, 2.2 * max(run[-1].height, 1.0))
+            <= max(120.0, 3.2 * max(run[-1].height, 1.0))
+            and (
+                any(_looks_numeric(word.text) for word in lines[cursor].words)
+                or _looks_like_header(lines[cursor])
+            )
         ):
             run.append(lines[cursor])
             cursor += 1
         if len(run) >= 2:
+            if _looks_like_data_line(run[0]):
+                header_line = _header_above(lines, index, run[0])
+                data_lines = run
+            else:
+                header_line = run[0]
+                data_lines = run[1:]
             numeric_rows = sum(
                 1
-                for candidate in run[1:]
+                for candidate in data_lines
                 if any(_looks_numeric(word.text) for word in candidate.words)
             )
             if numeric_rows >= 1:
-                score = (len(run), len(line.words), index)
-                if best is None or score > best[:3]:
-                    best = (*score, run)
+                # Prefer a block with a recognisable header, then a block with
+                # the most numeric rows. This stops a letterhead/address block
+                # (which may contain dates and street numbers) from beating the
+                # real line-item table later on the page.
+                known_header = int(
+                    header_line is not None and _looks_like_header(header_line)
+                )
+                score = (
+                    known_header,
+                    numeric_rows,
+                    len(run),
+                    len(line.words),
+                    -index,
+                )
+                if best is None or score > best[0]:
+                    best = (score, run, header_line, index)
         index = max(cursor, index + 1)
 
     if best is None:
         return None
 
-    run = best[3]
-    start_index = best[2]
+    _, run, header_line, start_index = best
     first = run[0]
 
     # A table can start with a header row (sometimes split across two
@@ -844,6 +986,18 @@ def _fallback_table(
         header_candidate = _header_above(lines, start_index, first)
         header_lines = [header_candidate] if header_candidate is not None else []
         data_lines = run
+
+    if header_lines:
+        ordered_words = []
+        seen_words: set[int] = set()
+        for line in header_lines:
+            expanded = _header_line_with_fragments(lines, line)
+            for word in expanded.words:
+                if id(word) not in seen_words:
+                    seen_words.add(id(word))
+                    ordered_words.append(word)
+        ordered_words.sort(key=lambda word: (word.bbox[1], word.bbox[0]))
+        header_lines = [TextLine(tuple(ordered_words))] if ordered_words else []
 
     columns = _data_columns(data_lines, _header_columns(header_lines))
     if len(columns) < 2:

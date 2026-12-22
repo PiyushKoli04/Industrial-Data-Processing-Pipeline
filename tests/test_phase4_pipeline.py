@@ -6,7 +6,7 @@ import shutil
 
 from openpyxl import load_workbook
 
-from db import create_job, get_job
+from db import create_job, get_db, get_job, set_setting
 from services.results import load_result
 from services.runner import process_job
 from services.storage import safe_job_dir
@@ -19,6 +19,8 @@ def test_processing_writes_a_suggestion_but_no_approval(app, tmp_path):
     job_id = secrets.token_hex(16)
 
     with app.app_context():
+        set_setting(get_db(), "auto_approve", "0")
+        get_db().commit()
         create_job(job_id, "invoice.pdf", "pdf")
         upload_dir = safe_job_dir(app.config["PATHS"]["uploads"], job_id)
         upload_dir.mkdir(parents=True, exist_ok=True)
@@ -55,6 +57,8 @@ def test_offline_suggestion_can_be_approved_and_exported(app, client, tmp_path):
     job_id = secrets.token_hex(16)
 
     with app.app_context():
+        set_setting(get_db(), "auto_approve", "0")
+        get_db().commit()
         create_job(job_id, "invoice.pdf", "pdf")
         upload_dir = safe_job_dir(app.config["PATHS"]["uploads"], job_id)
         upload_dir.mkdir(parents=True, exist_ok=True)

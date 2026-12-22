@@ -71,20 +71,29 @@ def run_check(app_errors: list[str], tmp: Path) -> None:
 
         page.click("text=Review & export")
         page.wait_for_url("**/review", timeout=30_000)
-        expect(page.locator(".schema-sheet").first).to_be_visible(timeout=30_000)
         expect(page.locator("[data-review-page] .detail-header__badges")).to_contain_text(
             "Invoice"
         )
+        expect(page.locator("[data-preview]")).to_contain_text(
+            "Extracted data", timeout=30_000
+        )
+        expect(page.locator("[data-schema-status]")).to_contain_text(
+            "Suggested by", timeout=15_000
+        )
+        expect(page.locator("[data-advanced-panel]")).to_be_hidden()
+        expect(page.locator("[data-approve-export]")).to_be_visible()
         no_horizontal_overflow(page)
+        page.screenshot(path=str(SHOTS / "review-desktop.png"), full_page=True)
 
-        # The suggestion is not approved yet. Save it to unlock the preview.
+        # Advanced holds the editor and corrections. Saving approves the schema.
+        page.click("[data-toggle-advanced]")
+        expect(page.locator(".schema-sheet").first).to_be_visible(timeout=30_000)
         page.locator("[data-save-schema]").click()
         expect(page.locator("[data-schema-note]")).to_contain_text(
             "Schema approved", timeout=15_000
         )
         expect(page.locator(".preview-sheet").first).to_be_visible()
         assert page.locator(".preview-sheet").count() >= 2
-        page.screenshot(path=str(SHOTS / "review-desktop.png"), full_page=True)
 
         # Preview values with a source box jump back to the page highlight.
         source_cell = page.locator("[data-preview-source]").first
@@ -142,7 +151,9 @@ def run_check(app_errors: list[str], tmp: Path) -> None:
 
         page.set_viewport_size({"width": 390, "height": 900})
         page.goto(review_url, wait_until="networkidle")
-        expect(page.locator(".schema-sheet").first).to_be_visible(timeout=30_000)
+        expect(page.locator(".preview-sheet").first).to_be_visible(timeout=30_000)
+        expect(page.locator("[data-schema-status]")).to_contain_text("approved")
+        expect(page.locator("[data-advanced-panel]")).to_be_hidden()
         no_horizontal_overflow(page)
         page.screenshot(path=str(SHOTS / "review-mobile.png"), full_page=True)
         browser.close()

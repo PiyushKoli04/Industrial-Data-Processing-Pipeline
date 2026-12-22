@@ -83,6 +83,12 @@ def test_review_page_shows_fields_tables_and_schema_editor(client, app):
     assert "Table corrections" in html
     assert "Schema editor" in html
     assert "Export Excel" in html
+    assert "Output preview" in html
+    assert "Simple mode" in html
+    assert "Approve &amp; Export" in html
+    assert "data-approve-export" in html
+    assert "data-toggle-advanced" in html
+    assert "data-advanced-panel hidden" in html
     assert "0042" in html
     assert 'type="date"' in html
     assert 'value="2026-04-12"' in html

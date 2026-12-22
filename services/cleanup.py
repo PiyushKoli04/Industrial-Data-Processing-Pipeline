@@ -190,3 +190,20 @@ def start_cleanup_worker(app: Flask) -> threading.Thread | None:
     )
     thread.start()
     return thread
+
+
+def delete_job_files(job_id: str, data_dir: Path | str) -> None:
+    """Delete all artifacts for a job immediately (for manual deletion)."""
+    paths = {
+        "uploads": Path(data_dir) / "uploads",
+        "pages": Path(data_dir) / "pages",
+        "results": Path(data_dir) / "results",
+        "exports": Path(data_dir) / "exports",
+    }
+    for key in ("uploads", "pages", "results", "exports"):
+        try:
+            path = safe_job_dir(paths[key], job_id)
+            if path.exists():
+                shutil.rmtree(path, ignore_errors=True)
+        except (KeyError, UnsafePathError):
+            continue
