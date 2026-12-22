@@ -28,6 +28,7 @@ def test_load_env_file_does_not_override_existing(tmp_path, monkeypatch):
 
 def test_configure_environment_creates_offline_defaults(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(launcher.sys, "dont_write_bytecode", False)
     for key in (
         "DATA_DIR",
         "APP_MODE",
@@ -35,6 +36,7 @@ def test_configure_environment_creates_offline_defaults(tmp_path, monkeypatch):
         "HOSTED_LLM_ENABLED",
         "ML_ENABLED",
         "HF_HUB_OFFLINE",
+        "PYTHONDONTWRITEBYTECODE",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -47,6 +49,8 @@ def test_configure_environment_creates_offline_defaults(tmp_path, monkeypatch):
     assert os.environ["SCHEMA_SUGGESTER"] == "rules"
     assert os.environ["HOSTED_LLM_ENABLED"] == "false"
     assert os.environ["HF_HUB_OFFLINE"] == "1"
+    assert os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
+    assert launcher.sys.dont_write_bytecode is True
     assert Path(os.environ["DATA_DIR"]) == paths["data"]
 
 

@@ -70,6 +70,10 @@ def configure_environment() -> dict[str, Path]:
     os.environ.setdefault("ML_ENABLED", "false")
     os.environ.setdefault("OCR_BACKEND", "auto")
     os.environ.setdefault("PYTHONUTF8", "1")
+    # Never write __pycache__ into the install directory: it keeps upgrades and
+    # uninstalls clean and works even when the app folder is read-only.
+    os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    sys.dont_write_bytecode = True
 
     # Make accidental outbound calls fail fast instead of waiting on the network.
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
