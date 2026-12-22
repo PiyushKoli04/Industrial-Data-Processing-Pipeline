@@ -4,6 +4,8 @@ __pycache__/
 venv/
 .env
 data/
+build/
+dist/
 .pytest_cache/
 .ruff_cache/
 .coverage
