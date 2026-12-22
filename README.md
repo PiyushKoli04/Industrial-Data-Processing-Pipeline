@@ -192,6 +192,21 @@ loaded once at startup, inference timing and failures are logged without
 document text, and responses are validated by the `DocumentAnalysis` Pydantic
 schema.
 
+## Offline Windows installer
+
+A self-contained Windows installer can be built for PCs with no internet and no
+LAN. It bundles Python, Tesseract, the OCRia-nano model, and the app, installs
+per user without administrator rights, and starts a loopback server when the
+user clicks the DocuSheet icon.
+
+```powershell
+python scripts/build_installer.py
+```
+
+Output: `dist\DocuSheet-Setup-<version>.exe`. Target PCs need no Docker, Python,
+Tesseract or internet. See [docs/offline_installer.md](docs/offline_installer.md)
+for build options, silent installation, code signing and troubleshooting.
+
 ## Deploy on Render
 
 A Docker-based Render Blueprint is included (`Dockerfile`, `serve.py`,

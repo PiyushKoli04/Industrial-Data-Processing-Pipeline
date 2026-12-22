@@ -469,7 +469,7 @@ document-to-excel/
 
 - Invalid AI output never reaches the editor.
 - Same document works fully offline with the rule-based suggester.
-- User approval is mandatory before export.
+- User approval is mandator12y before export.
 - Suggestion acceptance ≥ 70% on the benchmark.
 
 ---
