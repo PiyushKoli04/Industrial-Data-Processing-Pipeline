@@ -10,6 +10,7 @@ STATUS_META: dict[str, dict[str, str]] = {
     "exported": {"label": "Exported", "tone": "mint", "icon": "check"},
     "failed": {"label": "Failed", "tone": "rose", "icon": "x"},
     "expired": {"label": "Expired", "tone": "slate", "icon": "archive"},
+    "ready": {"label": "Ready", "tone": "mint", "icon": "check"},
 }
 
 DOCUMENT_TYPE_META: dict[str, dict[str, str]] = {
@@ -94,11 +95,17 @@ def job_to_dict(job: dict[str, Any]) -> dict[str, Any]:
         "confidence_label": confidence_label(job["confidence"]),
         "created_at": job["created_at"],
         "created_label": format_created(job["created_at"]),
-        "error": job["error"],
+        "error": job.get("error"),
+        "error_message": job.get("error_message"),
         "is_sample": bool(job["is_sample"]),
         "processing_mode": mode,
         "mode_label": processing_mode_label(mode),
         "fallback_available": bool(job.get("fallback_available")),
         "consent_at": job.get("consent_at"),
+        "stage": job.get("stage"),
+        "page_current": job.get("page_current", 0),
+        "page_total": job.get("page_total", 0),
+        "review_status": job.get("review_status", "needs_review"),
+        "auto_approved": bool(job.get("auto_approved", 0)),
         "href": f"/jobs/{job['id']}",
     }

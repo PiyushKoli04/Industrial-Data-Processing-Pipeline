@@ -67,6 +67,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         app.config.update(test_config)
 
     app.config["MAX_CONTENT_LENGTH"] = int(app.config["MAX_UPLOAD_MB"]) * 1024 * 1024
+    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
     app.config["DATA_DIR"] = str(Path(app.config["DATA_DIR"]).resolve())
     app.config["PATHS"] = ensure_data_dirs(Path(app.config["DATA_DIR"]))
 

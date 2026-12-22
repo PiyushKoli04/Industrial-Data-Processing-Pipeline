@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
   "use strict";
 
   const grid = document.getElementById("documents-grid");
@@ -38,6 +38,7 @@
   const consentCheckbox = document.getElementById("online-consent");
   const MAX_FILES = 10;
   let selectedFiles = [];
+  let pollActive = true;
 
   function defaultUploadNote() {
     if (isOnline) {
@@ -58,6 +59,15 @@
     failed: { label: "Failed", tone: "rose", icon: "x" },
     expired: { label: "Expired", tone: "slate", icon: "archive" }
   };
+
+  // Status filter state
+  let statusFilter = "";
+
+  // Batch selection state
+  let batchSelected = new Set();
+
+  // Polling timer
+  let pollTimer = null;
 
   const state = { date: "", search: "" };
   let requestController = null;
@@ -81,56 +91,6 @@
     section.setAttribute("aria-busy", isBusy ? "true" : "false");
     grid.hidden = isBusy;
     loading.hidden = !isBusy;
-  }
-
-  function footMarkup(job) {
-    if (job.status === "processing") {
-      const progress = Math.max(0, Math.min(100, Number(job.progress) || 0));
-      return `<progress class="progress" value="${progress}" max="100">${progress}%</progress><span class="job-hint">${progress}%</span>`;
-    }
-    if (job.status === "review") {
-      return `<span class="job-hint">View text</span>${icon("arrow-right")}`;
-    }
-    if (job.status === "exported") {
-      return `<span class="job-hint">Workbook ready</span>${icon("download")}`;
-    }
-    if (job.status === "failed") {
-      return `<span class="job-hint job-hint--error">${escapeHtml(job.error || "Processing failed")}</span>`;
-    }
-    if (job.status === "expired") {
-      return '<span class="job-hint">Files removed after retention</span>';
-    }
-    return `<span class="job-hint">Waiting in queue</span>${icon("clock")}`;
-  }
-
-  function cardMarkup(job) {
-    const meta = STATUS[job.status] || { label: job.status_label || job.status, tone: "slate", icon: "file" };
-    const pageLabel = Number(job.pages) === 1 ? "page" : "pages";
-    const spinning = job.status === "processing" ? " icon--spin" : "";
-    const href = escapeHtml(job.href || `/jobs/${job.id}`);
-    const fileName = escapeHtml(job.file_name);
-    const progressFoot = footMarkup(job);
-
-    return `
-      <article class="job-card job-card--${escapeHtml(meta.tone)}" data-job-id="${escapeHtml(job.id)}">
-        <a class="job-card__link" href="${href}" aria-label="Open ${fileName}"></a>
-        <div class="job-card__top">
-          <span class="status-chip status-chip--${escapeHtml(meta.tone)}">
-            ${icon(meta.icon, spinning.trim())}
-            ${escapeHtml(meta.label)}
-          </span>
-          <span class="file-type">${escapeHtml(job.mode_label || "Standard")} · ${escapeHtml((job.file_ext || "").toUpperCase())}</span>
-        </div>
-        <div class="job-card__body">
-          <span class="file-mark" aria-hidden="true">${icon("file")}</span>
-          <div class="job-card__copy">
-            <h3>${fileName}</h3>
-            <p>${Number(job.pages)} ${pageLabel} <span aria-hidden="true">·</span> ${escapeHtml(job.confidence_label || "No score")}</p>
-          </div>
-        </div>
-        <div class="job-card__foot">${progressFoot}</div>
-      </article>
-    `;
   }
 
   function updateCount(total) {
@@ -157,45 +117,6 @@
     }
   }
 
-  async function refreshJobs() {
-    requestNumber += 1;
-    const current = requestNumber;
-    if (requestController) requestController.abort();
-    requestController = new AbortController();
-
-    errorPanel.hidden = true;
-    empty.hidden = true;
-    setBusy(true);
-
-    const params = new URLSearchParams();
-    if (state.date) params.set("date", state.date);
-    if (state.search) params.set("search", state.search);
-    const query = params.toString();
-
-    try {
-      const response = await fetch(`/api/jobs${query ? `?${query}` : ""}`, {
-        headers: { Accept: "application/json" },
-        signal: requestController.signal
-      });
-      if (!response.ok) throw new Error("Could not load documents.");
-      const data = await response.json();
-      if (current !== requestNumber) return;
-
-      updateCount(data.count || 0);
-      grid.innerHTML = (data.jobs || []).map(cardMarkup).join("");
-      setBusy(false);
-      showEmpty((data.jobs || []).length === 0);
-    } catch (error) {
-      if (error.name === "AbortError") return;
-      if (current !== requestNumber) return;
-      setBusy(false);
-      grid.hidden = true;
-      empty.hidden = true;
-      errorPanel.hidden = false;
-      updateCount(0);
-    }
-  }
-
   function setActiveDay(iso) {
     state.date = iso;
     dayButtons.forEach((button) => {
@@ -214,38 +135,43 @@
   });
 
   function applySearch() {
+    if (!searchInput) return;
     const value = (searchInput.value || "").trim();
     state.search = value;
-    searchClear.hidden = value.length === 0;
+    if (searchClear) searchClear.hidden = value.length === 0;
     refreshJobs();
   }
 
-  searchInput.addEventListener("input", () => {
-    searchClear.hidden = (searchInput.value || "").trim().length === 0;
-    window.clearTimeout(debounceTimer);
-    debounceTimer = window.setTimeout(applySearch, 240);
-  });
-
-  searchInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      if (searchClear) searchClear.hidden = (searchInput.value || "").trim().length === 0;
       window.clearTimeout(debounceTimer);
-      applySearch();
-    }
-  });
+      debounceTimer = window.setTimeout(applySearch, 240);
+    });
 
-  searchClear.addEventListener("click", () => {
-    searchInput.value = "";
-    searchClear.hidden = true;
-    state.search = "";
-    searchInput.focus();
-    refreshJobs();
-  });
+    searchInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        window.clearTimeout(debounceTimer);
+        applySearch();
+      }
+    });
+  }
+
+  if (searchClear) {
+    searchClear.addEventListener("click", () => {
+      if (searchInput) searchInput.value = "";
+      searchClear.hidden = true;
+      state.search = "";
+      if (searchInput) searchInput.focus();
+      refreshJobs();
+    });
+  }
 
   clearFilters.forEach((button) => {
     button.addEventListener("click", () => {
-      searchInput.value = "";
-      searchClear.hidden = true;
+      if (searchInput) searchInput.value = "";
+      if (searchClear) searchClear.hidden = true;
       state.search = "";
       setActiveDay("");
       refreshJobs();
@@ -253,6 +179,334 @@
   });
 
   if (retry) retry.addEventListener("click", refreshJobs);
+
+  // Status filter buttons
+  const statusPills = Array.from(document.querySelectorAll(".status-pill"));
+  statusPills.forEach((pill) => {
+    pill.addEventListener("click", () => {
+      statusPills.forEach((p) => p.classList.remove("is-active"));
+      pill.classList.add("is-active");
+      statusFilter = pill.getAttribute("data-status") || "";
+      refreshJobs();
+    });
+  });
+
+  // Filename search (grid filter input)
+  const docSearch = document.getElementById("doc-search-grid");
+  const docSearchClear = document.getElementById("doc-search-clear");
+  if (docSearch) {
+    docSearch.addEventListener("input", () => {
+      if (docSearchClear) docSearchClear.hidden = (docSearch.value || "").trim().length === 0;
+      if (searchInput && searchInput.value !== docSearch.value) {
+        searchInput.value = docSearch.value;
+        if (searchClear) searchClear.hidden = (searchInput.value || "").trim().length === 0;
+      }
+      state.search = docSearch.value.trim();
+      window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => refreshJobs(), 240);
+    });
+    if (docSearchClear) {
+      docSearchClear.addEventListener("click", () => {
+        docSearch.value = "";
+        docSearchClear.hidden = true;
+        if (searchInput) searchInput.value = "";
+        if (searchClear) searchClear.hidden = true;
+        state.search = "";
+        refreshJobs();
+      });
+    }
+    docSearch.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        window.clearTimeout(debounceTimer);
+        state.search = docSearch.value.trim();
+        refreshJobs();
+      }
+    });
+  }
+
+  // Batch selection: checkbox per job
+  function updateBatchActionBar() {
+    const hasSelection = batchSelected.size > 0;
+    if (document.getElementById("batch-action-bar")) {
+      const bar = document.getElementById("batch-action-bar");
+      bar.hidden = !hasSelection;
+      if (hasSelection) {
+        bar.querySelectorAll("[data-action]").forEach((btn) => btn.hidden = false);
+      }
+    }
+    if (selectAll) {
+      selectAll.checked = batchSelected.size === Array.from(grid.querySelectorAll(".job-card")).length;
+      selectAll.hidden = !hasSelection;
+    }
+  }
+
+  // Polling logic: poll every 1.5s only while any job is processing; stop polling when none are
+  function startPolling() {
+    // Check if any job is processing
+    function checkAndPoll() {
+      fetch("/api/jobs", { headers: { Accept: "application/json" } })
+        .then((response) => response.json())
+        .then((data) => {
+          const hasProcessing = (data.jobs || []).some(
+            (j) => j.status === "processing" || j.status === "review"
+          );
+          if (pollActive && hasProcessing) {
+            pollTimer = setTimeout(checkAndPoll, 1500);
+            refreshJobs();
+          } else if (pollActive && !hasProcessing) {
+            pollActive = false;
+            if (pollTimer) {
+              clearTimeout(pollTimer);
+              pollTimer = null;
+            }
+          }
+        })
+        .catch(() => {
+          if (pollActive) {
+            pollTimer = setTimeout(checkAndPoll, 3000);
+          }
+        });
+    }
+    if (!pollTimer) {
+      checkAndPoll();
+    }
+  }
+
+  function stopPolling() {
+    pollActive = false;
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  // Batch select-all
+  const selectAll = document.getElementById("select-all") || document.querySelector('input[name="select-all"]');
+  if (selectAll) {
+    selectAll.addEventListener("change", (event) => {
+      const isChecked = event.target.checked;
+      const jobCards = Array.from(grid.querySelectorAll(".job-card"));
+      if (isChecked) {
+        jobCards.forEach((card) => batchSelected.add(card.getAttribute("data-job-id")));
+      } else {
+        batchSelected.clear();
+      }
+      updateBatchActionBar();
+      refreshJobs();
+    });
+  }
+
+  // Batch action buttons
+  const batchActionBar = document.getElementById("batch-action-bar");
+  if (batchActionBar) {
+    const exportBatchBtn = batchActionBar.querySelector('[data-action="export-batch"]');
+    const mergeBatchBtn = batchActionBar.querySelector('[data-action="merge-batch"]');
+    const deleteBatchBtn = batchActionBar.querySelector('[data-action="delete-batch"]');
+
+    if (exportBatchBtn) {
+      exportBatchBtn.addEventListener("click", () => {
+        const jobIds = Array.from(batchSelected);
+        if (jobIds.length === 0) return;
+        window.DocuSheet?.apiFetch("/api/jobs/export-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ job_ids: jobIds })
+        }).then((response) => {
+          if (!response.ok) {
+            return response.json().then((data) => { showToast(data.error || "Export failed.", "error"); });
+          }
+          return response.json();
+        }).then((data) => {
+          showToast(`Exported ${data?.job_ids?.length || 0} job(s).`);
+        });
+      });
+    }
+
+    if (mergeBatchBtn) {
+      mergeBatchBtn.addEventListener("click", () => {
+        const jobIds = Array.from(batchSelected);
+        if (jobIds.length === 0) return;
+        window.DocuSheet?.apiFetch("/api/jobs/merge-export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ job_ids: jobIds })
+        }).then((response) => {
+          if (!response.ok) {
+            return response.json().then((data) => { showToast(data.error || "Merge export failed.", "error"); });
+          }
+          return response.json();
+        }).then((data) => {
+          showToast(`Merged ${data?.job_ids?.length || 0} job(s).`);
+        });
+      });
+    }
+
+    if (deleteBatchBtn) {
+      deleteBatchBtn.addEventListener("click", () => {
+        const jobIds = Array.from(batchSelected);
+        if (jobIds.length === 0) return;
+        if (!confirm(`Delete ${jobIds.length} selected job(s)?`)) return;
+        window.DocuSheet?.apiFetch("/api/jobs/delete-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ job_ids: jobIds })
+        }).then((response) => {
+          if (!response.ok) {
+            return response.json().then((data) => { showToast(data.error || "Delete failed.", "error"); });
+          }
+          return response.json();
+        }).then((data) => {
+          showToast(`Deleted ${data?.deleted || 0} job(s).`);
+          refreshJobs();
+        });
+      });
+    }
+  }
+
+  function updateJobCardBatchState(card) {
+    const jobId = card.getAttribute("data-job-id");
+    const checkbox = card.querySelector('input[name="select-job"]');
+    if (!checkbox) return;
+    if (checkbox.checked) {
+      batchSelected.add(jobId);
+    } else {
+      batchSelected.delete(jobId);
+    }
+    updateBatchActionBar();
+  }
+
+  // Add batch checkbox to each job card in the grid
+  function addBatchCheckboxes() {
+    const jobCards = Array.from(grid.querySelectorAll(".job-card"));
+    jobCards.forEach((card) => {
+      const existing = card.querySelector('input[name="select-job"]');
+      if (existing) return;
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.name = "select-job";
+      checkbox.value = card.getAttribute("data-job-id") || "";
+      checkbox.dataset.jobId = card.getAttribute("data-job-id") || "";
+      checkbox.addEventListener("change", () => updateJobCardBatchState(card));
+      card.querySelector(".job-card__foot").appendChild(checkbox);
+    });
+  }
+
+  addBatchCheckboxes();
+
+  async function refreshJobs() {
+    requestNumber += 1;
+    const current = requestNumber;
+    if (requestController) requestController.abort();
+    requestController = new AbortController();
+
+    errorPanel.hidden = true;
+    empty.hidden = true;
+    setBusy(true);
+
+    const params = new URLSearchParams();
+    if (state.date) params.set("date", state.date);
+    if (state.search) params.set("search", state.search);
+    if (statusFilter) params.set("status", statusFilter);
+    const query = params.toString();
+
+    try {
+      const response = await fetch(`/api/jobs${query ? `?${query}` : ""}`, {
+        headers: { Accept: "application/json" },
+        signal: requestController.signal
+      });
+      if (!response.ok) throw new Error("Could not load documents.");
+      const data = await response.json();
+      if (current !== requestNumber) return;
+
+      const jobsList = data.jobs || [];
+      updateCount(data.count || 0);
+
+      // Update status counts
+      const statusCounts = { "": jobsList.length, processing: 0, review: 0, ready: 0, failed: 0 };
+      jobsList.forEach((j) => {
+        if (j.status in statusCounts) statusCounts[j.status] += 1;
+      });
+      statusPills.forEach((pill) => {
+        const countEl = pill.querySelector(".status-count");
+        if (countEl) {
+          countEl.textContent = statusCounts[pill.getAttribute("data-status") || ""] || 0;
+        }
+      });
+
+      grid.innerHTML = jobsList.map(cardMarkup).join("");
+      addBatchCheckboxes();
+      setBusy(false);
+      showEmpty(jobsList.length === 0);
+      updateBatchActionBar();
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      if (current !== requestNumber) return;
+      setBusy(false);
+      grid.hidden = true;
+      empty.hidden = true;
+      errorPanel.hidden = false;
+      updateCount(0);
+    }
+  }
+
+  function footMarkup(job) {
+    if (job.status === "processing") {
+      const progress = Math.max(0, Math.min(100, Number(job.progress) || 0));
+      return `<progress class="progress" value="${progress}" max="100">${progress}%</progress><span class="job-hint">${progress}%</span>`;
+    }
+    if (job.status === "review") {
+      return `<span class="job-hint">View text</span>${icon("arrow-right")}`;
+    }
+    if (job.status === "ready") {
+      return `<span class="job-hint job-hint--ready">Ready for download</span>${icon("download")}`;
+    }
+    if (job.status === "exported") {
+      return `<span class="job-hint">Workbook ready</span>${icon("download")}`;
+    }
+    if (job.status === "failed") {
+      return `<span class="job-hint job-hint--error">${escapeHtml(job.error || "Processing failed")}</span>`;
+    }
+    if (job.status === "expired") {
+      return '<span class="job-hint">Files removed after retention</span>';
+    }
+    return `<span class="job-hint">Waiting in queue</span>${icon("clock")}`;
+  }
+
+  function cardMarkup(job) {
+    const meta = STATUS[job.status] || { label: job.status_label || job.status, tone: "slate", icon: "file" };
+    const pageLabel = Number(job.pages) === 1 ? "page" : "pages";
+    const spinning = job.status === "processing" ? " icon--spin" : "";
+    const href = escapeHtml(job.href || `/jobs/${job.id}`);
+    const fileName = escapeHtml(job.file_name);
+    const progressFoot = footMarkup(job);
+
+    // Add batch selection checkbox
+    const jobId = job.id || "";
+    const isSelected = batchSelected.has(jobId) ? "checked" : "";
+    const batchHtml = `<input type="checkbox" name="select-job" value="${escapeHtml(jobId)}" ${isSelected} data-job-id="${escapeHtml(jobId)}" class="select-job-hidden">`;
+
+    return `
+      <article class="job-card job-card--${escapeHtml(meta.tone)}" data-job-id="${escapeHtml(job.id)}">
+        <a class="job-card__link" href="${href}" aria-label="Open ${fileName}"></a>
+        <div class="job-card__top">
+          <span class="status-chip status-chip--${escapeHtml(meta.tone)}">
+            ${icon(meta.icon, spinning.trim())}
+            ${escapeHtml(meta.label)}
+          </span>
+          <span class="file-type">${escapeHtml(job.mode_label || "Standard")} · ${escapeHtml((job.file_ext || "").toUpperCase())}</span>
+        </div>
+        <div class="job-card__body">
+          <span class="file-mark" aria-hidden="true">${icon("file")}</span>
+          <div class="job-card__copy">
+            <h3>${fileName}</h3>
+            <p>${Number(job.pages)} ${pageLabel} <span aria-hidden="true">·</span> ${escapeHtml(job.confidence_label || "No score")}</p>
+          </div>
+        </div>
+        <div class="job-card__foot">${batchHtml}${progressFoot}</div>
+      </article>
+    `;
+  }
 
   function formatBytes(bytes) {
     if (!bytes) return "0 KB";
@@ -420,8 +674,7 @@
     });
   }
 
-  if (chooseButton && fileInput) {
-    chooseButton.addEventListener("click", () => fileInput.click());
+  if (fileInput) {
     fileInput.addEventListener("change", () => showSelectedFiles(fileInput.files));
   }
 

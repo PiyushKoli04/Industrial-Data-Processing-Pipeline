@@ -428,6 +428,61 @@ ol {
   border-color: transparent;
 }
 
+.home-header__tools .mode-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--white);
+  border: 1px solid var(--line);
+  margin-left: 8px;
+}
+
+.home-header__tools .mode-option {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.home-header__tools .mode-option.is-active {
+  background: var(--blue-soft);
+  color: var(--ink);
+}
+
+.rail-foot .mode-switch {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.1);
+  margin-bottom: 4px;
+  width: 100%;
+  flex-wrap: nowrap;
+}
+
+.rail-foot .mode-option {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--white);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.rail-foot .mode-option.is-active {
+  background: var(--blue-soft);
+  color: var(--ink);
+}
+
 .offline-pill--online .status-dot {
   background: var(--blue);
   box-shadow: 0 0 0 3px rgba(169, 203, 255, 0.2);

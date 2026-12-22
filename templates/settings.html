@@ -85,6 +85,22 @@
       </dl>
     </section>
 
+<section class="settings-card">
+      <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></span>
+      <p class="eyebrow">Automation</p>
+      <h2>Auto-approve settings</h2>
+      <p>Automatically mark jobs as ready when confidence meets the threshold.</p>
+      <label class="checkbox-field" style="display: flex; align-items: center; gap: 10px; margin-top: 12px;">
+        <input type="checkbox" id="auto-approve-toggle" {% if settings.auto_approve %}checked{% endif %}>
+        <label for="auto-approve-toggle">Enable auto-approve (default: ON)</label>
+      </label>
+      <p class="muted" style="margin-top: 8px; font-size: 12px;">Jobs with classification confidence and all field confidences above {{ (settings.classification_confidence_threshold * 100)|round|int }}% are marked "Ready"; others "Needs review".</p>
+      <button class="btn btn--light btn--small" type="button" id="save-auto-approve" style="margin-top: 12px;">
+        Save setting
+      </button>
+      <span id="auto-approve-status" style="margin-left: 12px; font-size: 12px;"></span>
+    </section>
+
     <section class="settings-card">
       <span class="settings-card__icon"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span>
       <p class="eyebrow">Build health</p>

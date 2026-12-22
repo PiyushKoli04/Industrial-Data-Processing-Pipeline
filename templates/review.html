@@ -39,62 +39,25 @@
     </div>
   </header>
 
-  <div class="review-layout review-layout--simple">
-    <section class="panel review-output" aria-labelledby="review-output-title">
-      <div class="section-head">
-        <div>
-          <p class="eyebrow">Simple mode</p>
-          <h2 id="review-output-title">Output preview</h2>
-          <p class="muted schema-intro">We picked the cleanest rules-based layout. Check what will be exported, then approve and download in one click.</p>
-        </div>
-        <span class="section-meta" data-preview-meta></span>
-      </div>
-
-      <div class="schema-status" data-schema-status hidden role="status" aria-live="polite">
-        <span class="schema-status__dot" aria-hidden="true"></span>
-        <span data-schema-status-text></span>
-      </div>
-
-      {% if document_type.is_unknown %}
-        <div class="classification-hint" role="note">
-          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
-          <p><strong>Type not recognised with enough confidence.</strong> The document is still fully usable. Use Advanced to adjust the layout before exporting.</p>
-        </div>
-      {% endif %}
-
-      <div class="review-simple__actions">
-        <button class="btn btn--dark btn--approve-export" type="button" data-approve-export>
-          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
-          <span data-approve-export-label>Approve &amp; Export</span>
-        </button>
-        <button
-          class="btn btn--light"
-          type="button"
-          data-toggle-advanced
-          aria-expanded="false"
-          aria-controls="review-advanced"
-        >
-          <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>
-          <span data-advanced-label>Advanced</span>
-        </button>
-      </div>
-      <p class="review-save-note review-simple__note" data-approval-note>One click approves the suggested schema and downloads the Excel workbook.</p>
-
-      <div class="validation-summary" data-validation-summary aria-live="polite"></div>
-      <div class="preview-wrap" data-preview></div>
-    </section>
-
+  <div class="review-layout review-layout--dual">
+    <!-- Left pane: Page image with bbox highlight -->
     <section class="panel review-source" aria-labelledby="review-source-title">
       <div class="section-head">
         <div>
           <p class="eyebrow">Source document</p>
           <h2 id="review-source-title">Page preview</h2>
         </div>
-        <span class="section-meta">{{ pages|length }} page{% if pages|length != 1 %}s{% endif %}</span>
+        <div class="review-zoom-controls" role="group" aria-label="Zoom page preview">
+          <button class="btn btn--light btn--tiny" type="button" data-zoom-out aria-label="Zoom out">−</button>
+          <span class="section-meta" data-zoom-label>100%</span>
+          <button class="btn btn--light btn--tiny" type="button" data-zoom-in aria-label="Zoom in">+</button>
+          <button class="btn btn--plain btn--tiny" type="button" data-zoom-reset aria-label="Reset zoom">Reset</button>
+          <span class="section-meta">{{ pages|length }} page{% if pages|length != 1 %}s{% endif %}</span>
+        </div>
       </div>
 
       {% if pages and images_available %}
-        <div class="review-stage">
+        <div class="review-stage" id="review-image-stage">
           {% for page in pages %}
             {% if page.image_available %}
               <figure
@@ -164,16 +127,25 @@
         <p><span class="legend-dot legend-dot--low"></span> Check this value</p>
       </div>
     </section>
-  </div>
 
-  <div class="review-advanced" id="review-advanced" data-advanced-panel hidden>
+    <!-- Right pane: Editable fields and tables -->
     <section class="panel review-fields" aria-labelledby="review-fields-title">
       <div class="section-head">
         <div>
           <p class="eyebrow">Extracted values</p>
           <h2 id="review-fields-title">Field corrections</h2>
         </div>
-        <span class="section-meta">{{ field_count }} field{% if field_count != 1 %}s{% endif %}</span>
+        <div class="review-fields-toolbar">
+          <label class="issues-toggle">
+            <input type="checkbox" id="show-issues-only" data-issues-filter>
+            <span>Show issues only</span>
+          </label>
+          <button class="btn btn--light btn--tiny" type="button" data-prev-issue title="Previous issue (K)">Prev</button>
+          <button class="btn btn--light btn--tiny" type="button" data-next-issue title="Next issue (J)">Next</button>
+          <button class="btn btn--plain btn--tiny" type="button" data-open-shortcuts title="Keyboard shortcuts (?)">?</button>
+          <span class="section-meta" data-autosave-status aria-live="polite"></span>
+          <span class="section-meta">{{ field_count }} field{% if field_count != 1 %}s{% endif %}</span>
+        </div>
       </div>
 
       {% if field_count %}
@@ -183,10 +155,12 @@
               {% set tone = 'mint' if field.confidence >= 0.9 else ('orange' if field.confidence >= low_confidence_threshold else 'rose') %}
               {% set input_type = 'date' if field.data_type == 'date' else ('number' if field.data_type in ('integer', 'decimal') else 'text') %}
               <div
-                class="field-row"
+                class="field-row{% if field.confidence < low_confidence_threshold %} is-low-confidence{% endif %}"
                 data-field-row
                 data-field-page="{{ page.page_number }}"
                 data-field-key="{{ field.key }}"
+                data-field-confidence="{{ field.confidence }}"
+                {% if field.source %}data-source-bbox="{{ field.source.bbox|join(',') }}"{% endif %}
               >
                 <div class="field-row__meta">
                   <span class="field-label">{{ field.label }}</span>
@@ -315,7 +289,45 @@
         </div>
       </section>
     {% endif %}
+  </div>
 
+  <section class="panel preview-panel" aria-labelledby="preview-title">
+    <div class="section-head schema-panel__head">
+      <div>
+        <p class="eyebrow">Simple mode</p>
+        <h2 id="preview-title">Output preview</h2>
+        <p class="muted schema-intro" data-preview-meta>Check the extracted columns and values, then approve and export.</p>
+      </div>
+      <div class="schema-toolbar">
+        <button class="btn btn--dark" type="button" data-approve-export>
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+          <span data-approve-export-label>Approve &amp; Export</span>
+        </button>
+        <button class="btn btn--light" type="button" data-toggle-advanced aria-expanded="false" aria-controls="review-advanced">
+          <span data-advanced-label>Advanced</span>
+        </button>
+      </div>
+    </div>
+
+    <p class="muted schema-template-hint" data-approval-note></p>
+
+    <div class="schema-status" data-schema-status hidden role="status" aria-live="polite">
+      <span class="schema-status__dot" aria-hidden="true"></span>
+      <span data-schema-status-text></span>
+    </div>
+
+    {% if document_type.is_unknown %}
+      <div class="classification-hint" role="note">
+        <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+        <p><strong>Type not recognised with enough confidence.</strong> The document is still fully usable; map its fields and tables manually in the schema editor below.</p>
+      </div>
+    {% endif %}
+
+    <div class="validation-summary" data-validation-summary aria-live="polite"></div>
+    <div class="preview-wrap" data-preview></div>
+  </section>
+
+  <div class="review-advanced" id="review-advanced" data-advanced-panel hidden>
     <section class="panel schema-panel" aria-labelledby="schema-title">
       <div class="section-head schema-panel__head">
         <div>
@@ -358,6 +370,25 @@
       </div>
     </section>
   </div>
+
+  <dialog class="dialog" id="shortcuts-dialog" aria-labelledby="shortcuts-dialog-title">
+    <div class="dialog__head">
+      <div>
+        <p class="eyebrow">Navigation</p>
+        <h2 id="shortcuts-dialog-title">Keyboard shortcuts</h2>
+      </div>
+      <button class="icon-button" type="button" data-close-shortcuts aria-label="Close shortcuts">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+      </button>
+    </div>
+    <dl class="info-list">
+      <div><dt><kbd>J</kbd></dt><dd>Jump to next issue (outside text inputs)</dd></div>
+      <div><dt><kbd>K</kbd></dt><dd>Jump to previous issue (outside text inputs)</dd></div>
+      <div><dt><kbd>Enter</kbd></dt><dd>Confirm current field &amp; jump to next issue</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>Blur current input</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>Open this shortcuts cheat sheet</dd></div>
+    </dl>
+  </dialog>
 </div>
 {% endblock %}
 

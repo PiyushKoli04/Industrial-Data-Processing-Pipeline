@@ -454,21 +454,8 @@
         row.appendChild(typeCell);
 
         const sourceCell = element("td");
-        sourceCell.appendChild(selectField(
-          column.source.kind,
-          [
-            ["field", "Field"],
-            ["table_column", "Table column"],
-            ["constant", "Constant"],
-            ["blank", "Blank"]
-          ],
-          binding(sheetIndex, columnIndex, "source.kind")
-        ));
+        sourceCell.appendChild(renderSourceDetail(sheetIndex, columnIndex, column));
         row.appendChild(sourceCell);
-
-        const detailCell = element("td");
-        detailCell.appendChild(renderSourceDetail(sheetIndex, columnIndex, column));
-        row.appendChild(detailCell);
 
         const requiredCell = element("td");
         const required = document.createElement("input");
@@ -525,62 +512,43 @@
     });
   }
 
+  let recordVersion = 1;
+  let unsavedEdits = false;
+  let autosaveTimer = 0;
+  let zoomLevel = 1;
+  let currentIssueIndex = -1;
+  const autosaveStatus = root.querySelector("[data-autosave-status]");
+  const issuesFilter = root.querySelector("[data-issues-filter]");
+  const zoomLabel = root.querySelector("[data-zoom-label]");
+  const shortcutsDialog = document.getElementById("shortcuts-dialog");
+
+  function setAutosaveState(text) {
+    if (autosaveStatus) autosaveStatus.textContent = text || "";
+  }
+
   function renderSummary() {
     if (!summary) return;
     summary.replaceChildren();
-    if (!schema) {
-      summary.appendChild(element("p", "muted", "Save a schema to validate the extracted values."));
-      return;
-    }
-    const counts = reportSummary || { records: 0, errors: 0, warnings: 0 };
-    const chips = element("div", "validation-chips");
-    chips.appendChild(element("span", "validation-chip", `${counts.records} row${counts.records === 1 ? "" : "s"}`));
-    chips.appendChild(element(
-      "span",
-      `validation-chip validation-chip--${counts.errors ? "error" : "ok"}`,
-      `${counts.errors} error${counts.errors === 1 ? "" : "s"}`
-    ));
-    chips.appendChild(element(
-      "span",
-      `validation-chip validation-chip--${counts.warnings ? "warn" : "ok"}`,
-      `${counts.warnings} warning${counts.warnings === 1 ? "" : "s"}`
-    ));
-    summary.appendChild(chips);
+    if (!reportSummary) return;
 
-    if (issues.length) {
-      const list = element("ul", "validation-list");
-      issues.slice(0, 12).forEach((issue) => {
-        const item = element("li");
-        item.className = issue.severity === "error" ? "is-error" : "is-warning";
-        const location = issue.row ? `${issue.sheet} · row ${issue.row}` : issue.sheet;
-        item.appendChild(element("strong", null, `${location} · ${issue.column_header || "Record"}`));
-        item.appendChild(element("span", null, issue.message));
-        list.appendChild(item);
-      });
-      if (issues.length > 12) {
-        list.appendChild(element("li", "muted", `…and ${issues.length - 12} more.`));
-      }
-      summary.appendChild(list);
-    } else if (counts.records) {
-      summary.appendChild(element(
-        "p",
-        "muted",
-        schemaStatus === "approved"
-          ? "No review flags. The workbook is ready to export."
-          : "No review flags. Approve & export when ready."
-      ));
-    }
+    const cards = [
+      ["Rows", String(reportSummary.records || 0)],
+      ["Errors", String(reportSummary.errors || 0)],
+      ["Warnings", String(reportSummary.warnings || 0)]
+    ];
+    cards.forEach(([label, value]) => {
+      const card = element("div", "summary-stat");
+      card.appendChild(element("span", "summary-stat__label", label));
+      card.appendChild(element("strong", "summary-stat__value", value));
+      summary.appendChild(card);
+    });
   }
 
   function renderPreview() {
     if (!preview) return;
     preview.replaceChildren();
-    if (!schema) {
-      if (previewMeta) previewMeta.textContent = "";
-      return;
-    }
+    if (!schema) return;
     let hasRows = false;
-    let totalRows = 0;
 
     schema.sheets.forEach((sheet) => {
       const sheetRecords = records.filter((record) => record.sheet === sheet.name);
@@ -596,7 +564,6 @@
         return;
       }
       hasRows = true;
-      totalRows += sheetRecords.length;
 
       const scroll = element("div", "table-scroll");
       const table = element("table", "preview-table");
@@ -637,60 +604,54 @@
       preview.appendChild(section);
     });
 
-    if (previewMeta) {
-      previewMeta.textContent = hasRows
-        ? `${schema.sheets.length} sheet${schema.sheets.length === 1 ? "" : "s"} · ${totalRows} row${totalRows === 1 ? "" : "s"}`
-        : `${schema.sheets.length} sheet${schema.sheets.length === 1 ? "" : "s"}`;
-    }
     if (!hasRows && schema.sheets.length) {
-      preview.appendChild(element(
-        "p",
-        "muted",
-        schemaStatus === "suggested"
-          ? "The suggested output has no rows yet. Open Advanced to adjust the schema."
-          : "The current schema produced no rows."
-      ));
+      preview.appendChild(element("p", "muted", "The current schema produced no rows."));
     }
+  }
+
+  function applyIssueHighlights() {
+    const errorKeys = new Set(
+      (issues || [])
+        .filter((item) => item.severity === "error" && item.field_key)
+        .map((item) => item.field_key)
+    );
+    const onlyIssues = Boolean(issuesFilter && issuesFilter.checked);
+    root.querySelectorAll("[data-field-row]").forEach((row) => {
+      const key = row.getAttribute("data-field-key") || "";
+      const hasError = errorKeys.has(key);
+      row.classList.toggle("is-validation-error", hasError);
+      const isIssue = row.classList.contains("is-low-confidence") || hasError;
+      row.hidden = onlyIssues && !isIssue;
+    });
   }
 
   function applyPayload(payload) {
     suggestion = payload.suggestion || null;
-    availableFields = payload.available_fields || [];
-    availableTables = payload.available_tables || [];
+    if (typeof payload.version === "number") {
+      recordVersion = payload.version;
+    }
     if (payload.schema) {
       schema = payload.schema;
       schemaStatus = "approved";
-      records = payload.records || [];
-      issues = payload.issues || [];
-      reportSummary = payload.summary || null;
-    } else {
-      if (
-        !schema ||
-        (!dirty && schemaStatus !== "suggested" && schemaStatus !== "approved")
-      ) {
-        if (suggestion && suggestion.schema) {
-          schema = clone(suggestion.schema);
-          schemaStatus = "suggested";
-        } else if (!schema) {
-          schema = fallbackSchema();
-          schemaStatus = "none";
-        }
-      }
-      if (schemaStatus === "suggested" && suggestion && suggestion.schema) {
-        const suggestedPreview = payload.suggested_preview || {};
-        records = suggestedPreview.records || [];
-        issues = suggestedPreview.issues || [];
-        reportSummary = suggestedPreview.summary || null;
+    } else if (!schema) {
+      if (suggestion && suggestion.schema) {
+        schema = clone(suggestion.schema);
+        schemaStatus = "suggested";
       } else {
-        records = [];
-        issues = [];
-        reportSummary = null;
+        schema = fallbackSchema();
+        schemaStatus = "none";
       }
     }
+    availableFields = payload.available_fields || [];
+    availableTables = payload.available_tables || [];
+    records = payload.records || [];
+    issues = payload.issues || [];
+    reportSummary = payload.summary || null;
     renderSchemaStatus();
     renderSchema();
     renderSummary();
     renderPreview();
+    applyIssueHighlights();
     updateSimpleState();
   }
 
@@ -778,16 +739,18 @@
         });
       });
     });
-    return { fields, cells };
+    return { fields, cells, version: recordVersion };
   }
 
-  async function saveRecords() {
+  async function saveRecords(options) {
+    const silent = options && options.silent;
     const edits = collectEdits();
     if (!edits.fields.length && !edits.cells.length) {
-      showToast("There are no extracted values to save.");
-      return;
+      if (!silent) showToast("There are no extracted values to save.");
+      return true;
     }
     if (saveNote) saveNote.textContent = "Saving…";
+    setAutosaveState("Saving…");
     try {
       const response = await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/records`, {
         method: "PUT",
@@ -796,18 +759,43 @@
       });
       const payload = await readJson(response);
       if (!response.ok) {
-        showToast(payload.error || "Corrections could not be saved.", "error");
+        if (!silent) showToast(payload.error || "Corrections could not be saved.", "error");
         if (saveNote) saveNote.textContent = "Corrections were not saved.";
-        return;
+        setAutosaveState("Failed, retrying");
+        return false;
       }
+      unsavedEdits = false;
       applyPayload(payload);
       if (saveNote) saveNote.textContent = "Corrections saved on this device.";
-      showToast("Corrections saved.");
+      setAutosaveState("Saved");
+      if (!silent) showToast("Corrections saved.");
+      return true;
     } catch (error) {
       if (saveNote) saveNote.textContent = "Corrections were not saved.";
-      showToast(error.message || "Corrections could not be saved.", "error");
+      setAutosaveState("Failed, retrying");
+      if (!silent) showToast(error.message || "Corrections could not be saved.", "error");
+      return false;
     }
   }
+
+  function scheduleAutosave() {
+    unsavedEdits = true;
+    setAutosaveState("Saving…");
+    window.clearTimeout(autosaveTimer);
+    autosaveTimer = window.setTimeout(async () => {
+      const ok = await saveRecords({ silent: true });
+      if (!ok) {
+        autosaveTimer = window.setTimeout(() => saveRecords({ silent: true }), 2500);
+      }
+    }, 800);
+  }
+
+  window.addEventListener("beforeunload", (event) => {
+    if (unsavedEdits) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
 
   async function exportWorkbook() {
     if (!schema) {
@@ -868,7 +856,7 @@
           );
         }
       } catch (error) {
-        /* Matching is a recommendation; the template list still works. */
+        /* Matching is optional. */
       }
 
       const list = payload.templates || [];
@@ -984,7 +972,6 @@
     const value = target.type === "checkbox" ? target.checked : target.value;
     const path = target.getAttribute("data-bind");
     const holder = column || sheet;
-    const previousKind = column ? column.source.kind : null;
     setPath(holder, path, value);
 
     if (path === "source.kind" && column) {
@@ -1004,9 +991,6 @@
       target.classList.add("is-invalid");
     } else {
       target.classList.remove("is-invalid");
-    }
-    if (previousKind !== null && path !== "source.kind") {
-      /* Text edits keep focus; no re-render is needed. */
     }
     markDirty();
   }
@@ -1062,15 +1046,25 @@
     renderSchema();
   }
 
+  // Bounding box highlighting & zoom for the two-pane review layout
   const pagePanels = Array.from(root.querySelectorAll("[data-review-page-panel]"));
   const pageButtons = Array.from(root.querySelectorAll("[data-review-page-select]"));
 
+  function applyZoom() {
+    if (zoomLabel) zoomLabel.textContent = `${Math.round(zoomLevel * 100)}%`;
+    root.querySelectorAll("[data-review-canvas]").forEach((canvas) => {
+      canvas.style.transform = zoomLevel === 1 ? "" : `scale(${zoomLevel})`;
+      canvas.style.transformOrigin = "top left";
+    });
+  }
+
   function selectPage(number) {
+    const key = String(number);
     pagePanels.forEach((panel) => {
-      panel.classList.toggle("is-active", panel.getAttribute("data-review-page-panel") === number);
+      panel.classList.toggle("is-active", panel.getAttribute("data-review-page-panel") === key);
     });
     pageButtons.forEach((button) => {
-      const active = button.getAttribute("data-review-page-select") === number;
+      const active = button.getAttribute("data-review-page-select") === key;
       button.classList.toggle("is-active", active);
       button.setAttribute("aria-pressed", active ? "true" : "false");
     });
@@ -1093,10 +1087,10 @@
       const imageRect = image.getBoundingClientRect();
       const pageWidth = Number(canvas.getAttribute("data-page-width")) || image.naturalWidth || 1;
       const pageHeight = Number(canvas.getAttribute("data-page-height")) || image.naturalHeight || 1;
-      const scaleX = imageRect.width / pageWidth;
-      const scaleY = imageRect.height / pageHeight;
-      highlight.style.left = `${imageRect.left - canvasRect.left + bbox[0] * scaleX}px`;
-      highlight.style.top = `${imageRect.top - canvasRect.top + bbox[1] * scaleY}px`;
+      const scaleX = (imageRect.width / zoomLevel) / pageWidth;
+      const scaleY = (imageRect.height / zoomLevel) / pageHeight;
+      highlight.style.left = `${(imageRect.left - canvasRect.left) / zoomLevel + bbox[0] * scaleX}px`;
+      highlight.style.top = `${(imageRect.top - canvasRect.top) / zoomLevel + bbox[1] * scaleY}px`;
       highlight.style.width = `${Math.max(2, (bbox[2] - bbox[0]) * scaleX)}px`;
       highlight.style.height = `${Math.max(2, (bbox[3] - bbox[1]) * scaleY)}px`;
       highlight.hidden = false;
@@ -1110,7 +1104,68 @@
     }
   }
 
+  function issueRows() {
+    return Array.from(root.querySelectorAll("[data-field-row]")).filter(
+      (row) => row.classList.contains("is-low-confidence") || row.classList.contains("is-validation-error")
+    );
+  }
+
+  function jumpToIssue(delta) {
+    const list = issueRows();
+    if (!list.length) {
+      showToast("No low-confidence or error fields.");
+      return;
+    }
+    currentIssueIndex = (currentIssueIndex + delta + list.length) % list.length;
+    const row = list[currentIssueIndex];
+    const input = row.querySelector("[data-field-input]");
+    if (input) {
+      input.focus();
+      row.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }
+
+  // Clicking a field input highlights its bbox on the page image
+  root.addEventListener("focusin", (event) => {
+    const row = event.target.closest("[data-field-row]");
+    if (!row) return;
+    const pageNumber = row.getAttribute("data-field-page");
+    const rawBbox = row.getAttribute("data-source-bbox");
+    if (!pageNumber || !rawBbox) return;
+    const bbox = rawBbox.split(",").map((part) => Number(part));
+    if (bbox.length === 4 && bbox.every((value) => Number.isFinite(value))) {
+      selectPage(pageNumber);
+      drawHighlight(pageNumber, bbox);
+    }
+  });
+
+  // Clicking on the page image finds the field whose bbox contains the click and focuses it
   root.addEventListener("click", (event) => {
+    const canvas = event.target.closest("[data-review-canvas]");
+    if (canvas && !event.target.closest("button")) {
+      const image = canvas.querySelector("[data-review-page-image]");
+      if (image) {
+        const imageRect = image.getBoundingClientRect();
+        const pageNumber = canvas.getAttribute("data-page-number");
+        const pageWidth = Number(canvas.getAttribute("data-page-width")) || image.naturalWidth || 1;
+        const pageHeight = Number(canvas.getAttribute("data-page-height")) || image.naturalHeight || 1;
+        const docX = ((event.clientX - imageRect.left) / imageRect.width) * pageWidth;
+        const docY = ((event.clientY - imageRect.top) / imageRect.height) * pageHeight;
+        const match = Array.from(root.querySelectorAll(`[data-field-row][data-field-page="${pageNumber}"]`)).find((row) => {
+          const bbox = (row.getAttribute("data-source-bbox") || "").split(",").map(Number);
+          return bbox.length === 4 && docX >= bbox[0] && docX <= bbox[2] && docY >= bbox[1] && docY <= bbox[3];
+        });
+        if (match) {
+          const input = match.querySelector("[data-field-input]");
+          if (input) {
+            input.focus();
+            match.scrollIntoView({ block: "center", behavior: "smooth" });
+          }
+          return;
+        }
+      }
+    }
+
     const sourceButton = event.target.closest("[data-show-source], [data-preview-source]");
     if (sourceButton) {
       const pageNumber = sourceButton.getAttribute("data-source-page");
@@ -1123,9 +1178,43 @@
       }
       return;
     }
+    if (event.target.closest("[data-zoom-in]")) {
+      zoomLevel = Math.min(2.5, Number((zoomLevel + 0.25).toFixed(2)));
+      applyZoom();
+      return;
+    }
+    if (event.target.closest("[data-zoom-out]")) {
+      zoomLevel = Math.max(0.5, Number((zoomLevel - 0.25).toFixed(2)));
+      applyZoom();
+      return;
+    }
+    if (event.target.closest("[data-zoom-reset]")) {
+      zoomLevel = 1;
+      applyZoom();
+      return;
+    }
+    if (event.target.closest("[data-next-issue]")) {
+      jumpToIssue(1);
+      return;
+    }
+    if (event.target.closest("[data-prev-issue]")) {
+      jumpToIssue(-1);
+      return;
+    }
+    if (event.target.closest("[data-open-shortcuts]") && shortcutsDialog) {
+      if (typeof shortcutsDialog.showModal === "function") shortcutsDialog.showModal();
+      else shortcutsDialog.setAttribute("open", "");
+      return;
+    }
+    if (event.target.closest("[data-close-shortcuts]") && shortcutsDialog) {
+      if (shortcutsDialog.open) shortcutsDialog.close();
+      else shortcutsDialog.removeAttribute("open");
+      return;
+    }
     if (event.target.closest("[data-save-records]")) {
       const form = event.target.closest("form");
       if (!form) saveRecords();
+      return;
     }
     if (event.target.closest("[data-approve-export]")) {
       approveAndExport();
@@ -1137,18 +1226,68 @@
     }
     if (event.target.closest("[data-save-schema]")) {
       saveSchema();
+      return;
     }
     if (event.target.closest("[data-export-workbook]")) {
       exportWorkbook();
+      return;
     }
     if (event.target.closest("[data-load-template]")) {
       loadTemplate();
+      return;
     }
     if (event.target.closest("[data-save-template]")) {
       saveAsTemplate();
+      return;
     }
     if (event.target.closest("[data-add-sheet]")) {
       addSheet();
+    }
+  });
+
+  if (issuesFilter) {
+    issuesFilter.addEventListener("change", applyIssueHighlights);
+  }
+
+  root.addEventListener("input", (event) => {
+    const fieldInput = event.target.closest("[data-field-input]");
+    const tableCell = event.target.closest("[data-table-cell]");
+    if (fieldInput) {
+      const row = fieldInput.closest("[data-field-row]");
+      if (row) {
+        row.classList.remove("is-low-confidence", "is-validation-error");
+      }
+      scheduleAutosave();
+    } else if (tableCell) {
+      scheduleAutosave();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const activeTag = document.activeElement ? document.activeElement.tagName : "";
+    const inInput = activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT";
+    if (event.key === "Escape" && inInput) {
+      document.activeElement.blur();
+      return;
+    }
+    if (event.key === "Enter" && inInput && document.activeElement.hasAttribute("data-field-input")) {
+      event.preventDefault();
+      const row = document.activeElement.closest("[data-field-row]");
+      if (row) row.classList.remove("is-low-confidence", "is-validation-error");
+      jumpToIssue(1);
+      return;
+    }
+    if (inInput) return;
+    if (event.key === "j" || event.key === "J") {
+      event.preventDefault();
+      jumpToIssue(1);
+    } else if (event.key === "k" || event.key === "K") {
+      event.preventDefault();
+      jumpToIssue(-1);
+    } else if (event.key === "?" && shortcutsDialog) {
+      event.preventDefault();
+      if (typeof shortcutsDialog.showModal === "function") shortcutsDialog.showModal();
+      else shortcutsDialog.setAttribute("open", "");
     }
   });
 
@@ -1169,6 +1308,7 @@
     editor.addEventListener("click", handleAction);
   }
 
+  selectPage(1);
   refreshTemplates();
   refreshValidation(true);
 })();

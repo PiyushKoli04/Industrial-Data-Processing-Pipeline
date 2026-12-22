@@ -18,6 +18,7 @@ from adapters import (
 from db import (
     connect_db,
     get_job_record,
+    get_setting,
     recover_pending_jobs,
     update_job_record,
 )
@@ -127,11 +128,16 @@ def _process_offline(
 
     def on_progress(done: int, total: int) -> None:
         total = max(1, total)
+        pct = min(88, 10 + int(78 * done / total))
+        stage = "reading" if pct < 50 else "extracting"
         update_job_record(
             connection,
             job_id,
-            progress=min(88, 10 + int(78 * done / total)),
+            progress=pct,
             pages=done,
+            stage=stage,
+            page_current=done,
+            page_total=total,
         )
 
     try:
@@ -177,13 +183,16 @@ def _process_online(
     except OSError as exc:
         raise AdapterError("The stored upload could not be read.") from exc
 
-    update_job_record(connection, job_id, progress=12)
+    update_job_record(connection, job_id, progress=12, stage="reading", page_current=1, page_total=1)
     result = adapter.process(payload, job["file_name"], job_id=job_id)
     update_job_record(
         connection,
         job_id,
         progress=88,
         pages=len(result.pages),
+        stage="extracting",
+        page_current=len(result.pages),
+        page_total=len(result.pages),
     )
     return OfflineProcessingOutcome(
         result=result,
@@ -220,8 +229,10 @@ def process_job(app: Flask, job_id: str) -> None:
             job_id,
             status="processing",
             progress=3,
+            stage="uploaded",
             result_path=None,
             error=None,
+            error_message=None,
             processing_mode=mode,
             fallback_available=0,
         )
@@ -236,15 +247,40 @@ def process_job(app: Flask, job_id: str) -> None:
         if not source_path.is_file():
             raise AdapterError("The stored upload is missing. Upload the file again.")
 
+        update_job_record(connection, job_id, stage="reading", progress=10)
         if mode == "online":
             outcome = _process_online(app, connection, job_id, source_path, job)
         else:
             outcome = _process_offline(app, connection, job_id, source_path, job)
 
+        update_job_record(connection, job_id, stage="classifying", progress=90)
         result = outcome.result
-        # A suggestion is not an approval. Keep proposed_schema empty until the
-        # user explicitly saves the schema through the review workspace.
-        result.proposed_schema = None
+        
+        # Determine auto-approve
+        auto_approve_setting = get_setting(connection, "auto_approve", "1") == "1"
+        threshold = float(app.config.get("CLASSIFICATION_CONFIDENCE_THRESHOLD", 0.85))
+        
+        doc_conf = result.document_type.confidence if result.document_type else 0.0
+        all_field_confs = [f.confidence for p in result.pages for f in p.fields if f.confidence is not None]
+        min_field_conf = min(all_field_confs) if all_field_confs else 1.0
+        
+        auto_approved = 0
+        status = "review"
+        review_status = "needs_review"
+        
+        if auto_approve_setting and doc_conf >= threshold and min_field_conf >= threshold:
+            # Generate or suggest rule-based schema and mark approved
+            from services.schema_builder import suggest_schema
+            try:
+                suggested_schema = suggest_schema(result)
+                if suggested_schema is not None:
+                    result.proposed_schema = suggested_schema
+                    auto_approved = 1
+                    status = "ready"
+                    review_status = "ready"
+            except Exception:
+                pass
+
         try:
             suggestion = generate_schema_suggestion(result, app.config)
             write_suggestion(data_dir, job_id, suggestion)
@@ -256,7 +292,7 @@ def process_job(app: Flask, job_id: str) -> None:
             )
         confidence = _confidence(result.pages)
 
-        update_job_record(connection, job_id, progress=92)
+        update_job_record(connection, job_id, progress=92, stage="ready")
         result_path = f"results/{job_id}.json"
         meta_path = f"results/{job_id}.meta.json"
         _write_json(
@@ -281,13 +317,19 @@ def process_job(app: Flask, job_id: str) -> None:
         update_job_record(
             connection,
             job_id,
-            status="review",
+            status=status,
             progress=100,
             pages=len(result.pages),
             confidence=confidence,
             result_path=result_path,
             error=None,
+            error_message=None,
             fallback_available=0,
+            stage="ready",
+            page_current=len(result.pages),
+            page_total=len(result.pages),
+            review_status=review_status,
+            auto_approved=auto_approved,
         )
     except AdapterError as exc:
         fallback = mode == "online" and exc.fallback_allowed
@@ -300,18 +342,23 @@ def process_job(app: Flask, job_id: str) -> None:
             status="failed",
             progress=0,
             error=str(exc),
+            error_message=str(exc),
+            stage="failed",
             fallback_available=1 if fallback else 0,
         )
     except Exception as exc:  # noqa: BLE001 - defensive
         app.logger.error(
             "Job %s failed with %s", job_id, type(exc).__name__
         )
+        err_msg = "Processing failed unexpectedly. Try uploading the file again."
         update_job_record(
             connection,
             job_id,
             status="failed",
             progress=0,
-            error="Processing failed unexpectedly. Try uploading the file again.",
+            error=err_msg,
+            error_message=err_msg,
+            stage="failed",
             fallback_available=0,
         )
     finally:

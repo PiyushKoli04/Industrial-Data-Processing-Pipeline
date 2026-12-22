@@ -1,3 +1,71 @@
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--white);
+  color: var(--ink-55);
+  font-size: 11px;
+  font-weight: 650;
+  border: 1px solid var(--line);
+  margin-right: 4px;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.status-pill:hover {
+  background: var(--bg);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.status-pill.is-active {
+  background: var(--ink);
+  color: var(--white);
+  border-color: var(--ink);
+}
+
+.status-count {
+  background: var(--lilac);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  margin-left: 4px;
+}
+
+.batch-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--white);
+  margin-top: 12px;
+}
+
+.batch-action-bar__select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-action-bar__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.batch-action-bar__actions .btn--small {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.batch-action-bar__actions .btn--small:not(:disabled):hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 /* ---------- Home ---------- */
 
 .home-header {

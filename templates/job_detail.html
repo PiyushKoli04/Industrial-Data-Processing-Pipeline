@@ -31,7 +31,16 @@
       {% if job.is_sample %}
         <span class="sample-badge">Sample</span>
       {% endif %}
-      {% if result and job.status in ('review', 'exported') %}
+      {% if result and job.status == 'ready' %}
+        <a class="btn btn--dark" href="{{ url_for('api.export_job', job_id=job.id) }}">
+          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+          Download XLSX
+        </a>
+        <a class="btn btn--light" href="{{ url_for('pages.review', job_id=job.id) }}">
+          <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+          Review &amp; edit
+        </a>
+      {% elif result and job.status in ('review', 'exported') %}
         <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
           <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
           Review &amp; export
@@ -184,7 +193,16 @@
             <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg></span>
             <p>{% if processing_mode == 'online' %}Fields and tables were extracted by the connected service after your explicit consent. Open the review workspace to correct values, map columns and export the workbook.{% else %}Fields and tables are extracted automatically. Open the review workspace to correct values, map columns and export the workbook.{% endif %}</p>
           </div>
-          {% if result and job.status in ('review', 'exported') %}
+          {% if result and job.status == 'ready' %}
+            <a class="btn btn--dark" href="{{ url_for('api.export_job', job_id=job.id) }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+              Download XLSX
+            </a>
+            <a class="btn btn--light" href="{{ url_for('pages.review', job_id=job.id) }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+              Review &amp; edit
+            </a>
+          {% elif result and job.status in ('review', 'exported') %}
             <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
               <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
               Review &amp; export
@@ -256,7 +274,7 @@
         </article>
       {% endfor %}
     </section>
-  {% elif job.status in ('review', 'exported') %}
+  {% elif job.status in ('review', 'ready', 'exported') %}
     <div class="job-workspace job-workspace--empty">
       <section class="panel">
         <div class="empty-panel empty-panel--flush">
