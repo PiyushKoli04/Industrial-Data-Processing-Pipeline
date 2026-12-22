@@ -2264,6 +2264,11 @@
 
 .review-tables {
   margin-bottom: 16px;
+  min-width: 0;
+}
+
+.review-layout > .review-tables {
+  grid-column: 1 / -1;
 }
 
 .extracted-table + .extracted-table {
