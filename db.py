@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ from flask import current_app, g
 
 STATUS_ORDER = ["queued", "processing", "review", "ready", "exported", "failed", "expired"]
 
-SCHEMA = """
+JOBS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
     file_name TEXT NOT NULL,
@@ -38,7 +39,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     auto_approved INTEGER NOT NULL DEFAULT 0,
     version INTEGER NOT NULL DEFAULT 1
 );
+"""
 
+SCHEMA = JOBS_TABLE_SQL + """
 CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
 
@@ -113,6 +116,48 @@ _JOB_COLUMN_MIGRATIONS = {
 }
 
 
+def _status_check_allows_ready(table_sql: str) -> bool:
+    match = re.search(
+        r"CHECK\s*\(\s*[\"'`\[]?status[\"'`\]]?\s+IN\s*\(([^)]*)\)\s*\)",
+        table_sql,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if match is not None:
+        values = {
+            part.strip().strip("'\"`").lower()
+            for part in match.group(1).split(",")
+        }
+        return "ready" in values
+    lower = table_sql.lower()
+    return "check" not in lower or "ready" in lower
+
+
+def _rebuild_jobs_table(db: sqlite3.Connection) -> None:
+    """Recreate jobs with the current constraints while preserving its rows."""
+    old_columns = [
+        row["name"]
+        for row in db.execute("PRAGMA table_info(jobs)").fetchall()
+    ]
+    db.execute("DROP TABLE IF EXISTS jobs_migration_old")
+    db.execute("ALTER TABLE jobs RENAME TO jobs_migration_old")
+    db.execute(JOBS_TABLE_SQL)
+    new_columns = {
+        row["name"]
+        for row in db.execute("PRAGMA table_info(jobs)").fetchall()
+    }
+    columns = [name for name in old_columns if name in new_columns]
+    quoted = ", ".join(f'"{name}"' for name in columns)
+    db.execute(
+        f"INSERT INTO jobs ({quoted}) SELECT {quoted} FROM jobs_migration_old"
+    )
+    db.execute("DROP TABLE jobs_migration_old")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_jobs_created_at "
+        "ON jobs (created_at DESC)"
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status)")
+
+
 def _migrate_jobs(db: sqlite3.Connection) -> None:
     """Add columns introduced by later phases to an existing database."""
     columns = {
@@ -122,6 +167,14 @@ def _migrate_jobs(db: sqlite3.Connection) -> None:
     for name, definition in _JOB_COLUMN_MIGRATIONS.items():
         if name not in columns:
             db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {definition}")
+
+    table = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
+    ).fetchone()
+    if table is not None and table["sql"] and not _status_check_allows_ready(
+        table["sql"]
+    ):
+        _rebuild_jobs_table(db)
 
 
 def connect_db(data_dir: str | Path) -> sqlite3.Connection:

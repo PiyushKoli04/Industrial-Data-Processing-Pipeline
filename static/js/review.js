@@ -935,9 +935,20 @@
     }
     availableFields = payload.available_fields || [];
     availableTables = payload.available_tables || [];
-    records = payload.records || [];
-    issues = payload.issues || [];
-    reportSummary = payload.summary || null;
+    if (schemaStatus === "suggested" && suggestion && suggestion.schema) {
+      const suggestedPreview = payload.suggested_preview || {};
+      records = suggestedPreview.records || [];
+      issues = suggestedPreview.issues || [];
+      reportSummary = suggestedPreview.summary || null;
+    } else if (payload.schema) {
+      records = payload.records || [];
+      issues = payload.issues || [];
+      reportSummary = payload.summary || null;
+    } else {
+      records = [];
+      issues = [];
+      reportSummary = null;
+    }
     missingGroups = payload.missing_values || [];
     imputations = payload.imputations || [];
     renderSchemaStatus();
@@ -1038,6 +1049,7 @@
 
   async function saveRecords(options) {
     const silent = options && options.silent;
+    window.clearTimeout(autosaveTimer);
     const edits = collectEdits();
     if (!edits.fields.length && !edits.cells.length) {
       if (!silent) showToast("There are no extracted values to save.");
@@ -1093,18 +1105,14 @@
 
   async function exportWorkbook() {
     if (!schema) {
-      schema = fallbackSchema();
-      schemaStatus = "suggested";
-      renderSchemaStatus();
-      renderSchema();
+      showToast("Approve a schema before exporting.", "error");
+      return;
     }
     if (schemaStatus !== "approved" || dirty) {
-      // Clicking Export is the user's approval of the current (or suggested)
-      // schema. Save it first so the workbook can be generated in one step.
-      const saved = await saveSchema({ silent: true });
-      if (!saved) return;
+      showToast("Save & approve the schema before exporting.", "error");
+      return;
     }
-    showToast("Excel table generated — downloading…");
+    showToast("Preparing the workbook…");
     window.location.assign(`/api/jobs/${encodeURIComponent(jobId)}/export.xlsx`);
   }
 

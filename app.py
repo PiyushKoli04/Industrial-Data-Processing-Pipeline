@@ -40,6 +40,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         CLASSIFICATION_CONFIDENCE_THRESHOLD=(
             settings.classification_confidence_threshold
         ),
+        AUTO_APPROVE_THRESHOLD=settings.auto_approve_threshold,
         CLASSIFIER_MODEL_PATH=settings.classifier_model_path,
         TESSERACT_CMD=settings.tesseract_cmd,
         SCHEMA_SUGGESTER=settings.schema_suggester,

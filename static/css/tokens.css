@@ -51,4 +51,23 @@
 
   --side-padding: 24px;
   --tap: 44px;
+
+  /* Mockup refresh palette */
+  --navy: #13162f;
+  --navy-2: #1a1e3f;
+  --navy-line: rgba(255, 255, 255, 0.09);
+  --brand: #5b4bff;
+  --brand-strong: #4938e8;
+  --brand-soft: #efecff;
+  --brand-softer: #f7f5ff;
+  --brand-line: #dcd6ff;
+  --page-bg: #f7f6fd;
+  --edge: #e9e7f4;
+  --edge-strong: #dad6ee;
+  --text: #111437;
+  --text-muted: #6e7290;
+  --text-faint: #989bb3;
+  --shadow-card-soft: 0 8px 24px rgba(24, 21, 64, 0.055);
+  --shadow-card-hover: 0 16px 38px rgba(38, 30, 100, 0.11);
+  --shadow-brand: 0 10px 22px rgba(91, 75, 255, 0.24);
 }

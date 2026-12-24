@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import sqlite3
+
+import pytest
+
 from db import (
     _migrate_jobs,
     connect_db,
@@ -91,6 +95,105 @@ def test_migration_adds_stored_name_to_an_older_jobs_table(tmp_path):
             "SELECT stored_name FROM jobs WHERE id = ?", ("legacy-job",)
         ).fetchone()
         assert row["stored_name"] is None
+    finally:
+        connection.close()
+
+
+def test_migration_rebuilds_legacy_jobs_check_constraint(tmp_path):
+    connection = connect_db(tmp_path)
+    try:
+        connection.execute(
+            """
+            CREATE TABLE jobs (
+                id TEXT PRIMARY KEY,
+                file_name TEXT NOT NULL,
+                stored_name TEXT,
+                file_ext TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'queued'
+                    CHECK (status IN (
+                        'queued', 'processing', 'review', 'exported', 'failed', 'expired'
+                    )),
+                progress INTEGER NOT NULL DEFAULT 0,
+                pages INTEGER NOT NULL DEFAULT 0,
+                confidence REAL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                result_path TEXT,
+                error TEXT,
+                is_sample INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX idx_jobs_created_at ON jobs (created_at DESC)"
+        )
+        connection.execute("CREATE INDEX idx_jobs_status ON jobs (status)")
+        connection.execute(
+            """
+            INSERT INTO jobs (
+                id, file_name, status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "legacy-job",
+                "legacy.pdf",
+                "review",
+                "2026-01-01T10:00:00",
+                "2026-01-01T10:00:00",
+            ),
+        )
+        connection.commit()
+
+        _migrate_jobs(connection)
+        connection.commit()
+
+        table_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs'"
+        ).fetchone()["sql"]
+        assert "'ready'" in table_sql.lower()
+        row = connection.execute(
+            "SELECT * FROM jobs WHERE id = ?", ("legacy-job",)
+        ).fetchone()
+        assert row["file_name"] == "legacy.pdf"
+        assert row["stored_name"] is None
+        assert row["version"] == 1
+        assert row["auto_approved"] == 0
+        indexes = {
+            index["name"]
+            for index in connection.execute("PRAGMA index_list(jobs)").fetchall()
+        }
+        assert {"idx_jobs_created_at", "idx_jobs_status"} <= indexes
+
+        connection.execute(
+            "UPDATE jobs SET status = 'ready' WHERE id = ?", ("legacy-job",)
+        )
+        connection.commit()
+        assert (
+            connection.execute(
+                "SELECT status FROM jobs WHERE id = ?", ("legacy-job",)
+            ).fetchone()["status"]
+            == "ready"
+        )
+
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "UPDATE jobs SET status = 'not-a-status' WHERE id = ?",
+                ("legacy-job",),
+            )
+        connection.rollback()
+
+        # Re-running the migration is a no-op and keeps the preserved row.
+        _migrate_jobs(connection)
+        connection.commit()
+        assert (
+            connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+        )
+        assert (
+            connection.execute(
+                "SELECT status FROM jobs WHERE id = ?", ("legacy-job",)
+            ).fetchone()["status"]
+            == "ready"
+        )
     finally:
         connection.close()
 

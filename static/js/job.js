@@ -15,6 +15,7 @@
 
   if (isLive && jobId) {
     const progress = document.getElementById("job-progress");
+    const ringValue = document.querySelector(".processing-ring__value");
     const title = document.getElementById("job-progress-title");
     const copy = document.getElementById("job-progress-copy");
     let timer = 0;
@@ -32,6 +33,9 @@
           const value = Math.max(0, Math.min(100, Number(data.progress) || 0));
           progress.value = value;
           progress.textContent = `${value}%`;
+          if (ringValue) {
+            ringValue.setAttribute("stroke-dashoffset", String(100 - value));
+          }
         }
         setText("job-percent", String(Math.max(0, Math.min(100, Number(data.progress) || 0))));
         setText("job-stage", data.stage || "Working…");

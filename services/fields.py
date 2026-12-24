@@ -454,6 +454,13 @@ def _trailing_value_allowed(
         return False
     if any(_has_word_colon(word.text) for word in trailing):
         return False
+    if (
+        rule.key == "grade"
+        and len(label_words) == 1
+        and not label_words[0].text.rstrip().endswith((":", "#"))
+        and _normalise_token(trailing[0].text) in {"card", "sheet", "report", "point", "points"}
+    ):
+        return False
     return not (
         rule.key == "student_name"
         and len(label_words) == 1

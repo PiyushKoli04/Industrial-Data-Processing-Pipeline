@@ -96,6 +96,12 @@ _KEYWORD_SIGNALS: dict[str, tuple[_Signal, ...]] = {
     ),
     "receipt": _signals(
         ("sales receipt", 3.2),
+        ("fee receipt", 3.4),
+        ("fees receipt", 3.4),
+        ("tuition fee", 2.0),
+        ("tuition fees", 2.0),
+        ("received with thanks", 2.0),
+        ("payment details", 1.2),
         ("receipt", 2.4),
         ("cashier", 1.6),
         ("tendered", 1.4),
@@ -107,11 +113,16 @@ _KEYWORD_SIGNALS: dict[str, tuple[_Signal, ...]] = {
     "evaluation_sheet": _signals(
         ("marksheet", 3.6),
         ("mark sheet", 3.6),
+        ("grade card", 3.6),
         ("marks statement", 3.2),
         ("marks obtained", 2.6),
         ("max marks", 2.4),
         ("maximum marks", 2.4),
         ("subject code", 2.0),
+        ("sgpa", 2.2),
+        ("cgpa", 2.2),
+        ("credit points", 1.8),
+        ("credits", 1.0),
         ("marks", 1.2),
         ("maks", 1.2),
         ("grade", 1.0),
@@ -279,6 +290,7 @@ def score_document(text: str, headers: Iterable[str] = ()) -> dict[str, float]:
             "prescription",
             "marksheet",
             "mark sheet",
+            "grade card",
             "application form",
         )
     )

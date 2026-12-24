@@ -389,14 +389,16 @@ def suggest_schema(result: DocumentResult) -> OutputSchema | None:
             for candidate in strong_tables
             if candidate["score"] >= threshold
         ]
-    elif not has_useful_fields and candidates:
+    elif candidates:
         best_table = max(candidates, key=lambda candidate: candidate["score"])
         meaningful = sum(
             1
             for index in best_table["indices"]
             if not _header_is_suspicious(best_table["headers"][index])
         )
-        if meaningful >= 1 and best_table["row_count"] >= 1:
+        if not has_useful_fields and meaningful >= 1 and best_table["row_count"] >= 1:
+            chosen_tables = [best_table]
+        elif has_useful_fields and meaningful >= 2 and best_table["row_count"] >= 2:
             chosen_tables = [best_table]
 
     sheets: list[SheetSpec] = []

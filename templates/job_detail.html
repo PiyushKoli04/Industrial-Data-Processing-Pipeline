@@ -3,13 +3,13 @@
 
 {% block content %}
 <div class="page job-page" data-job-page data-job-id="{{ job.id }}" data-job-status="{{ job.status }}" data-job-progress="{{ job.progress }}">
-  <a class="back-link" href="{{ url_for('pages.home') }}">
+  <a class="back-link" href="{{ url_for('pages.home') }}#documents">
     <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
     Back to documents
   </a>
 
-  <header class="detail-header">
-    <div>
+  <header class="detail-header job-detail-header">
+    <div class="detail-header__copy">
       <p class="eyebrow">Document workspace</p>
       <h1 class="detail-title">{{ job.file_name }}</h1>
       <p class="page-intro">
@@ -17,68 +17,117 @@
         {% if job.confidence is not none %}· {{ confidence_label }}{% endif %}
       </p>
     </div>
-    <div class="detail-header__badges">
-      <span class="status-chip status-chip--{{ meta.tone }} status-chip--large">
-        <svg class="icon{% if job.status == 'processing' %} icon--spin{% endif %}" aria-hidden="true"><use href="#i-{{ meta.icon }}"></use></svg>
-        {{ meta.label }}
-      </span>
-      {% if result and document_type %}
-        <span class="status-chip status-chip--{{ document_type.tone }}" title="Detected document type">
-          <svg class="icon" aria-hidden="true"><use href="#i-{{ document_type.icon }}"></use></svg>
-          {{ document_type.label }}{% if document_type.confidence_pct is not none %} · {{ document_type.confidence_pct }}%{% endif %}
+    <div class="detail-header__side">
+      <div class="detail-header__badges">
+        <span class="status-chip status-chip--{{ meta.tone }} status-chip--large">
+          <svg class="icon{% if job.status == 'processing' %} icon--spin{% endif %}" aria-hidden="true"><use href="#i-{{ meta.icon }}"></use></svg>
+          {{ meta.label }}
         </span>
-      {% elif job.status in ('queued', 'processing') %}
-        <span class="status-chip status-chip--slate" title="Document type pending">
-          <svg class="icon icon--spin" aria-hidden="true"><use href="#i-loader"></use></svg>
-          Detecting type…
-        </span>
-      {% endif %}
-      {% if job.is_sample %}
-        <span class="sample-badge">Sample</span>
-      {% endif %}
-      {% if result and job.status == 'ready' %}
-        <a class="btn btn--dark" href="{{ url_for('api.export_job', job_id=job.id) }}">
-          <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
-          Download XLSX
-        </a>
-        <a class="btn btn--light" href="{{ url_for('pages.review', job_id=job.id) }}">
-          <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
-          Review &amp; edit
-        </a>
-      {% elif result and job.status in ('review', 'exported') %}
-        <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
-          <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
-          Review &amp; export
-        </a>
+        {% if result and document_type %}
+          <span class="status-chip status-chip--{{ document_type.tone }}" title="Detected document type">
+            <svg class="icon" aria-hidden="true"><use href="#i-{{ document_type.icon }}"></use></svg>
+            {{ document_type.label }}{% if document_type.confidence_pct is not none %} · {{ document_type.confidence_pct }}%{% endif %}
+          </span>
+        {% elif job.status in ('queued', 'processing') %}
+          <span class="status-chip status-chip--slate" title="Document type pending">
+            <svg class="icon icon--spin" aria-hidden="true"><use href="#i-loader"></use></svg>
+            Detecting type…
+          </span>
+        {% endif %}
+        {% if job.is_sample %}
+          <span class="sample-badge">Sample</span>
+        {% endif %}
+      </div>
+      {% if (result and job.status == 'ready') or (result and job.status in ('review', 'exported')) %}
+        <div class="detail-header__actions">
+          {% if result and job.status == 'ready' %}
+            <a class="btn btn--dark" href="{{ url_for('api.export_job', job_id=job.id) }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+              Download XLSX
+            </a>
+            <a class="btn btn--light" href="{{ url_for('pages.review', job_id=job.id) }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+              Review &amp; edit
+            </a>
+          {% else %}
+            <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+              Review &amp; export
+            </a>
+          {% endif %}
+        </div>
       {% endif %}
     </div>
   </header>
 
   {% if job.status in ('queued', 'processing') %}
     <section class="processing-panel" aria-live="polite" aria-labelledby="job-progress-title">
-      <div class="processing-panel__top">
-        <span class="processing-orbit" aria-hidden="true">
-          <svg class="icon icon--spin"><use href="#i-loader"></use></svg>
-        </span>
-        <div class="processing-copy">
-          <p class="eyebrow">Processing</p>
-          <h2 id="job-progress-title">{% if job.status == 'queued' %}Waiting for the worker{% else %}{{ 'Waiting for the service' if processing_mode == 'online' else 'Reading your document' }}{% endif %}</h2>
-          <p id="job-progress-copy">{{ message }}</p>
-        </div>
-        <div class="processing-percent" aria-hidden="true">
-          <strong id="job-percent">{{ job.progress }}</strong><span>%</span>
-        </div>
+      <div class="processing-panel__art" aria-hidden="true">
+        <svg viewBox="0 0 260 220" fill="none">
+          <circle cx="146" cy="112" r="96" fill="#F0EDFF"/>
+          <circle cx="146" cy="112" r="70" fill="#F8F6FF"/>
+          <g transform="rotate(9 150 110)">
+            <rect x="94" y="42" width="116" height="146" rx="18" fill="#FFFFFF" stroke="#DDD6FF" stroke-width="2"/>
+            <rect x="112" y="62" width="44" height="9" rx="4.5" fill="#5B4BFF"/>
+            <rect x="112" y="84" width="78" height="7" rx="3.5" fill="#E9E5FA"/>
+            <rect x="112" y="100" width="62" height="7" rx="3.5" fill="#E9E5FA"/>
+            <rect x="112" y="120" width="78" height="24" rx="7" fill="#F1EEFF"/>
+            <rect x="112" y="150" width="78" height="16" rx="6" fill="#F7F5FF"/>
+          </g>
+          <circle cx="82" cy="58" r="8" fill="#FFCF7A" fill-opacity=".8"/>
+          <rect x="196" y="150" width="20" height="20" rx="6" fill="#A9CBFF" fill-opacity=".85" transform="rotate(14 206 160)"/>
+          <path d="M60 150c3.2 2.6 7 4.4 11 5.2" stroke="#C9BFFF" stroke-width="3" stroke-linecap="round"/>
+        </svg>
       </div>
-      <progress class="progress progress--large" id="job-progress" value="{{ job.progress }}" max="100">{{ job.progress }}%</progress>
+
+      <div class="processing-panel__copy">
+        <p class="eyebrow">Processing</p>
+        <h2 id="job-progress-title">{% if job.status == 'queued' %}Waiting for the worker{% else %}Processing Your Document...{% endif %}</h2>
+        <p class="processing-panel__sub">This may take a few moments. Please don't close this page.</p>
+        <p class="processing-copy" id="job-progress-copy">{{ message }}</p>
+      </div>
+
+      <div class="processing-ring-wrap">
+        <div class="processing-ring" aria-hidden="true">
+          <svg class="processing-ring__svg" viewBox="0 0 126 126" fill="none">
+            <circle class="processing-ring__track" cx="63" cy="63" r="54" stroke="#E8E5F8" stroke-width="12"/>
+            <circle class="processing-ring__value" cx="63" cy="63" r="54" stroke="#5B4BFF" stroke-width="12" stroke-linecap="round" pathLength="100" stroke-dasharray="100" stroke-dashoffset="{{ 100 - job.progress }}" transform="rotate(-90 63 63)"/>
+          </svg>
+          <div class="processing-ring__inner">
+            <strong id="job-percent">{{ job.progress }}</strong><span>%</span>
+          </div>
+        </div>
+        <progress class="progress progress--large processing-progress-native" id="job-progress" value="{{ job.progress }}" max="100">{{ job.progress }}%</progress>
+      </div>
+
       <div class="processing-meta">
         <span id="job-stage">{% if job.status == 'queued' %}Queued{% else %}{{ 'Uploading to the connected service' if processing_mode == 'online' else 'Validating the document' }}{% endif %}</span>
         <span id="job-pages">{% if job.pages %}{{ job.pages }} page{% if job.pages != 1 %}s{% endif %}{% else %}Preparing pages{% endif %}</span>
       </div>
+
       <ol class="pipeline-steps" aria-label="Processing stages">
-        <li class="is-done"><span>1</span> Upload received</li>
-        <li class="is-active"><span>2</span> Text extraction</li>
-        <li><span>3</span> Text result</li>
+        <li class="is-done">
+          <span><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></span>
+          <strong>Preprocessing Complete</strong>
+        </li>
+        <li class="is-active">
+          <span><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span>
+          <strong>Document Analysis</strong>
+        </li>
+        <li>
+          <span><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg></span>
+          <strong>Extracting Data</strong>
+        </li>
+        <li>
+          <span><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg></span>
+          <strong>Generating Excel</strong>
+        </li>
       </ol>
+
+      <div class="processing-mode-pill">
+        <svg class="icon" aria-hidden="true"><use href="#i-{{ 'cloud' if processing_mode == 'online' else 'shield' }}"></use></svg>
+        {{ 'Processing with Connected Service' if processing_mode == 'online' else 'Processing with Local Models' }}
+      </div>
     </section>
   {% elif job.status == 'failed' %}
     <div class="error-panel" role="alert">
@@ -181,7 +230,7 @@
       </section>
 
       <aside class="detail-side">
-        <section class="panel" aria-labelledby="summary-title">
+        <section class="panel detail-summary" aria-labelledby="summary-title">
           <div class="section-head">
             <div>
               <p class="eyebrow">Extraction summary</p>
@@ -204,28 +253,30 @@
             <span class="phase-note__icon"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"></use></svg></span>
             <p>{% if processing_mode == 'online' %}Fields and tables were extracted by the connected service. Open the review workspace to correct values, map columns and export the workbook.{% else %}Fields and tables are extracted automatically. Open the review workspace to correct values, map columns and export the workbook.{% endif %}</p>
           </div>
-          {% if result and job.status == 'ready' %}
-            <a class="btn btn--dark" href="{{ url_for('api.export_job', job_id=job.id) }}">
-              <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
-              Download XLSX
+          <div class="detail-side__actions">
+            {% if result and job.status == 'ready' %}
+              <a class="btn btn--dark" href="{{ url_for('api.export_job', job_id=job.id) }}">
+                <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+                Download XLSX
+              </a>
+              <a class="btn btn--light" href="{{ url_for('pages.review', job_id=job.id) }}">
+                <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+                Review &amp; edit
+              </a>
+            {% elif result and job.status in ('review', 'exported') %}
+              <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
+                <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
+                Review &amp; export
+              </a>
+            {% endif %}
+            <a class="btn btn--light" href="{{ url_for('pages.home') }}#documents">
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
+              Back to documents
             </a>
-            <a class="btn btn--light" href="{{ url_for('pages.review', job_id=job.id) }}">
-              <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
-              Review &amp; edit
-            </a>
-          {% elif result and job.status in ('review', 'exported') %}
-            <a class="btn btn--dark" href="{{ url_for('pages.review', job_id=job.id) }}">
-              <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>
-              Review &amp; export
-            </a>
-          {% endif %}
-          <a class="btn btn--light" href="{{ url_for('pages.home') }}">
-            <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
-            Back to documents
-          </a>
+          </div>
         </section>
 
-        <section class="panel" aria-labelledby="source-title">
+        <section class="panel detail-source" aria-labelledby="source-title">
           <div class="section-head">
             <div>
               <p class="eyebrow">Source file</p>

@@ -281,9 +281,9 @@ def process_job(app: Flask, job_id: str) -> None:
         # auto-approve below explicitly approves the generated schema.
         result.proposed_schema = None
 
-        auto_approve_setting = get_setting(connection, "auto_approve", "1") == "1"
+        auto_approve_setting = get_setting(connection, "auto_approve", "0") == "1"
         threshold = float(
-            app.config.get("CLASSIFICATION_CONFIDENCE_THRESHOLD", 0.85)
+            app.config.get("AUTO_APPROVE_THRESHOLD", 0.85)
         )
 
         doc_conf = (
@@ -295,7 +295,7 @@ def process_job(app: Flask, job_id: str) -> None:
             for field in page.fields
             if field.confidence is not None
         ]
-        min_field_conf = min(all_field_confs) if all_field_confs else 1.0
+        min_field_conf = min(all_field_confs) if all_field_confs else 0.0
 
         auto_approved = 0
         status = "review"

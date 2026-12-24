@@ -411,6 +411,9 @@ def settings():
             ),
             "data_dir": current_app.config["DATA_DIR"],
             "version": current_app.config["APP_VERSION"],
-            "auto_approve": _get_setting("auto_approve", "1"),
+            "auto_approve": _get_setting("auto_approve", "0"),
+            "auto_approve_threshold": current_app.config.get(
+                "AUTO_APPROVE_THRESHOLD", 0.85
+            ),
         },
     )

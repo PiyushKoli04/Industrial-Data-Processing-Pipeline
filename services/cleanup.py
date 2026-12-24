@@ -200,10 +200,4 @@ def delete_job_files(job_id: str, data_dir: Path | str) -> None:
         "results": Path(data_dir) / "results",
         "exports": Path(data_dir) / "exports",
     }
-    for key in ("uploads", "pages", "results", "exports"):
-        try:
-            path = safe_job_dir(paths[key], job_id)
-            if path.exists():
-                shutil.rmtree(path, ignore_errors=True)
-        except (KeyError, UnsafePathError):
-            continue
+    _remove_job_files(paths, job_id)

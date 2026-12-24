@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import time
 import uuid
+import zipfile
 from datetime import date, datetime
+from io import BytesIO
 from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request, send_file
@@ -80,6 +83,24 @@ from services.verified_records import (
 bp = Blueprint("api", __name__, url_prefix="/api")
 
 MAX_FILES_PER_UPLOAD = 10
+_EXCEL_SHEET_FORBIDDEN = re.compile(r"[:\\/?*\[\]]")
+
+
+def _unique_sheet_name(base: str, used: set[str]) -> str:
+    """Return a valid, unique Excel sheet title of at most 31 characters."""
+    cleaned = _EXCEL_SHEET_FORBIDDEN.sub("", str(base)).strip() or "Sheet"
+    candidate = cleaned[:31].strip() or "Sheet"
+    if candidate.lower() in used:
+        counter = 2
+        while True:
+            suffix = f" {counter}"
+            stem = cleaned[: 31 - len(suffix)].rstrip() or "Sheet"
+            candidate = f"{stem}{suffix}"
+            if candidate.lower() not in used:
+                break
+            counter += 1
+    used.add(candidate.lower())
+    return candidate
 
 
 def _json_error(message: str, status: int = 400):
@@ -653,16 +674,16 @@ def update_records(job_id: str):
     if not isinstance(payload, dict):
         return _json_error("Send a JSON object with field or table edits.", 400)
 
+    new_version = current_version + 1
     if "version" in payload:
         client_version = payload.get("version")
-        if client_version is not None and client_version < current_version:
+        if isinstance(client_version, bool) or not isinstance(client_version, int):
+            return _json_error("Version must be an integer.", 400)
+        if client_version != current_version:
             return _json_error(
                 "Version conflict: the record was modified elsewhere. Refresh to get the latest state.",
                 409,
             )
-        new_version = int(client_version or current_version) + 1
-    else:
-        new_version = current_version + 1
 
     field_edits = payload.get("fields") or []
     cell_edits = payload.get("cells") or []
@@ -799,7 +820,7 @@ def validate_job(job_id: str):
 @bp.get("/settings")
 def get_settings():
     return jsonify({
-        "auto_approve": get_setting(get_db(), "auto_approve", "1"),
+        "auto_approve": get_setting(get_db(), "auto_approve", "0"),
     })
 
 
@@ -1314,10 +1335,6 @@ def export_batch_jobs():
     if len(job_ids) > 50:
         return _json_error("Export at most 50 jobs at a time.", 400)
 
-    import tempfile
-    import zipfile
-    from io import BytesIO
-
     from services.validation import validate_result
 
     files_data = []
@@ -1339,10 +1356,10 @@ def export_batch_jobs():
         )
 
         buffer = BytesIO()
-        from services.excel_generator import export_workbook
-        from pathlib import Path
-
-        export_path = Path(current_app.config["PATHS"]["exports"]) / f"batch_{job_id}.xlsx"
+        export_path = safe_join(
+            Path(current_app.config["PATHS"]["exports"]),
+            f"batch_{job_id}.xlsx",
+        )
         export_workbook(
             export_path,
             result,
@@ -1356,12 +1373,11 @@ def export_batch_jobs():
                 current_app.config["LOW_CONFIDENCE_THRESHOLD"]
             ),
         )
-        buffer = BytesIO()
         with open(export_path, "rb") as f:
             buffer.write(f.read())
         export_path.unlink(missing_ok=True)
         buffer.seek(0)
-        files_data.append((f"{job['file_name']}.xlsx", buffer))
+        files_data.append((f"{job_id[:8]}_{job['file_name']}.xlsx", buffer))
 
     if not files_data:
         return _json_error("No valid jobs to export.", 400)
@@ -1392,9 +1408,9 @@ def merge_batch_export():
     if len(job_ids) > 50:
         return _json_error("Export at most 50 jobs at a time.", 400)
 
-    import tempfile
     from openpyxl import Workbook
     from openpyxl.styles import Font
+
     from services.validation import validate_result
 
     workbook = Workbook()
@@ -1403,6 +1419,7 @@ def merge_batch_export():
     workbook.properties.creator = "DocuSheet"
 
     headers_font = Font(bold=True)
+    used_sheet_names: set[str] = set()
 
     for job_id in job_ids:
         job = get_job(job_id)
@@ -1426,9 +1443,8 @@ def merge_batch_export():
             records_by_sheet.setdefault(record["sheet"], []).append(record)
 
         for sheet_spec in schema.sheets:
-            sheet_name = f"{job['file_name'][:20]}_{sheet_spec.name}"
-            if len(sheet_name) > 31:
-                sheet_name = sheet_name[:28] + "..."
+            base_name = f"{job['file_name'][:20]}_{sheet_spec.name}"
+            sheet_name = _unique_sheet_name(base_name, used_sheet_names)
             sheet = workbook.create_sheet(title=sheet_name)
 
             headers = [column.header for column in sheet_spec.columns]
@@ -1441,22 +1457,27 @@ def merge_batch_export():
             sheet_records = records_by_sheet.get(sheet_spec.name, [])
             for row_idx, record in enumerate(sheet_records, start=2):
                 sheet.cell(row=row_idx, column=1, value=result.file_name)
-                sheet.cell(row=row_idx, column=2, value=record.cells.get("source_page", {}).get("value", ""))
+                sheet.cell(
+                    row=row_idx,
+                    column=2,
+                    value=record["cells"].get("source_page", {}).get("value", ""),
+                )
                 for col_idx, column in enumerate(sheet_spec.columns, start=3):
-                    cell_info = record.cells.get(column.key, {})
+                    cell_info = record["cells"].get(column.key, {})
                     value = cell_info.get("value")
                     sheet.cell(row=row_idx, column=col_idx, value=value)
 
-    import shutil
-    from pathlib import Path
+    if not workbook.sheetnames:
+        workbook.close()
+        return _json_error("No valid jobs to export.", 400)
 
-    temp_path = Path(current_app.config["PATHS"]["exports"]) / "batch_merged.xlsx"
-    temp_path.parent.mkdir(parents=True, exist_ok=True)
-    workbook.save(str(temp_path))
+    buffer = BytesIO()
+    workbook.save(buffer)
     workbook.close()
+    buffer.seek(0)
 
     response = send_file(
-        temp_path,
+        buffer,
         as_attachment=True,
         download_name="docu-batch-merged.xlsx",
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1478,11 +1499,11 @@ def delete_batch_jobs():
     from services.cleanup import delete_job_files
 
     deleted = 0
+    db = get_db()
     for job_id in job_ids:
         job = get_job(job_id)
         if job is not None:
             delete_job_files(job_id, current_app.config["DATA_DIR"])
-            db = get_db()
             db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             deleted += 1
 
