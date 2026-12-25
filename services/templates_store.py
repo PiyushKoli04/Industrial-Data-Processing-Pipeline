@@ -25,9 +25,9 @@ def _serialise(template: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_saved_templates() -> list[dict[str, Any]]:
+def list_saved_templates(user_id: str | None = None) -> list[dict[str, Any]]:
     templates = []
-    for row in list_templates():
+    for row in list_templates(user_id=user_id):
         try:
             templates.append(_serialise(row))
         except TemplateError:
@@ -35,12 +35,19 @@ def list_saved_templates() -> list[dict[str, Any]]:
     return templates
 
 
-def get_saved_template(template_id: str) -> dict[str, Any] | None:
-    row = get_template(template_id)
+def get_saved_template(
+    template_id: str,
+    user_id: str | None = None,
+) -> dict[str, Any] | None:
+    row = get_template(template_id, user_id=user_id)
     return _serialise(row) if row is not None else None
 
 
-def save_schema_template(name: str, schema: OutputSchema) -> dict[str, Any]:
+def save_schema_template(
+    name: str,
+    schema: OutputSchema,
+    user_id: str | None = None,
+) -> dict[str, Any]:
     cleaned = " ".join((name or "").split()).strip()
     if not cleaned:
         raise TemplateError("Template name is required.")
@@ -51,9 +58,10 @@ def save_schema_template(name: str, schema: OutputSchema) -> dict[str, Any]:
         template_id,
         cleaned,
         json.dumps(schema.model_dump(mode="json"), ensure_ascii=False),
+        user_id=user_id,
     )
     return _serialise(row)
 
 
-def delete_schema_template(template_id: str) -> bool:
-    return delete_template(template_id)
+def delete_schema_template(template_id: str, user_id: str | None = None) -> bool:
+    return delete_template(template_id, user_id=user_id)

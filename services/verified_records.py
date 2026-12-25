@@ -37,6 +37,7 @@ class VerifiedRecord:
     verified_by: str | None = None
     verified_at: str = ""
     notes: str | None = None
+    user_id: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -83,6 +84,7 @@ def _validate_value(
 
 
 def _row_to_record(row: sqlite3.Row) -> VerifiedRecord:
+    columns = row.keys()
     return VerifiedRecord(
         id=row["id"],
         document_type=row["document_type"],
@@ -92,6 +94,7 @@ def _row_to_record(row: sqlite3.Row) -> VerifiedRecord:
         verified_by=row["verified_by"],
         verified_at=row["verified_at"],
         notes=row["notes"],
+        user_id=row["user_id"] if "user_id" in columns else None,
     )
 
 
@@ -100,8 +103,9 @@ def list_verified_records(
     *,
     document_type: str | None = None,
     field_key: str | None = None,
+    user_id: str | None = None,
 ) -> list[VerifiedRecord]:
-    """Return verified rows, optionally filtered by type and field."""
+    """Return verified rows, optionally filtered by owner, type and field."""
 
     _validate_lookup(document_type, field_key)
     path = _db_path(data_dir_or_path)
@@ -110,6 +114,9 @@ def list_verified_records(
 
     clauses: list[str] = []
     params: list[str] = []
+    if user_id is not None:
+        clauses.append("user_id = ?")
+        params.append(user_id)
     if document_type is not None:
         clauses.append("document_type = ?")
         params.append(document_type)
@@ -118,7 +125,7 @@ def list_verified_records(
         params.append(field_key)
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     query = (
-        "SELECT id, document_type, field_key, value, source_job_id, "
+        "SELECT id, user_id, document_type, field_key, value, source_job_id, "
         "verified_by, verified_at, notes FROM verified_records"
         + where
         + " ORDER BY verified_at DESC, id"
@@ -146,6 +153,7 @@ def create_verified_record(
     source_job_id: str | None = None,
     verified_by: str | None = None,
     notes: str | None = None,
+    user_id: str | None = None,
 ) -> VerifiedRecord:
     """Insert one explicitly verified value."""
 
@@ -167,12 +175,13 @@ def create_verified_record(
             connection.execute(
                 """
                 INSERT INTO verified_records (
-                    id, document_type, field_key, value, source_job_id,
+                    id, user_id, document_type, field_key, value, source_job_id,
                     verified_by, verified_at, notes
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record_id,
+                    user_id,
                     document_type,
                     field_key,
                     cleaned_value,
@@ -203,12 +212,15 @@ def create_verified_record(
         verified_by=cleaned_by,
         verified_at=verified_at,
         notes=cleaned_notes,
+        user_id=user_id,
     )
 
 
 def delete_verified_record(
     data_dir_or_path: str | Path,
     record_id: str,
+    *,
+    user_id: str | None = None,
 ) -> bool:
     """Delete one verified row. Returns ``False`` when it does not exist."""
 
@@ -220,10 +232,16 @@ def delete_verified_record(
     try:
         connection = sqlite3.connect(str(path), timeout=5)
         try:
-            cursor = connection.execute(
-                "DELETE FROM verified_records WHERE id = ?",
-                (record_id,),
-            )
+            if user_id is None:
+                cursor = connection.execute(
+                    "DELETE FROM verified_records WHERE id = ?",
+                    (record_id,),
+                )
+            else:
+                cursor = connection.execute(
+                    "DELETE FROM verified_records WHERE id = ? AND user_id = ?",
+                    (record_id, user_id),
+                )
             connection.commit()
             return cursor.rowcount > 0
         finally:

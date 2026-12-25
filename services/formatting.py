@@ -130,5 +130,7 @@ def job_to_dict(job: dict[str, Any]) -> dict[str, Any]:
         "page_total": job.get("page_total", 0),
         "review_status": job.get("review_status", "needs_review"),
         "auto_approved": bool(job.get("auto_approved", 0)),
+        "label": job.get("label"),
+        "exported": job["status"] == "exported",
         "href": f"/jobs/{job['id']}",
     }

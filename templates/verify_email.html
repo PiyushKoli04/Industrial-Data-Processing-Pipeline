@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Verify email · {{ app_name }}{% endblock %}
+
+{% block content %}
+<section class="auth-card" aria-labelledby="verify-title">
+  <p class="eyebrow">Email verification</p>
+  <h1 id="verify-title">Verify your email<span class="title-dot">.</span></h1>
+
+  {% if error %}
+    <div class="form-notice form-notice--error" role="alert">{{ error }}</div>
+  {% endif %}
+
+  {% if valid %}
+    <p class="auth-intro">Confirm this email address to finish setting it up for your account.</p>
+    <form class="auth-form" method="post" action="{{ url_for('auth.verify_email') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="btn btn--dark auth-submit" type="submit">
+        Verify email
+        <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+      </button>
+    </form>
+  {% elif pending %}
+    <p class="auth-intro">We sent a verification link to your pending email address. Open it on this device to confirm the change.</p>
+    <form class="auth-form" method="post" action="{{ url_for('auth.resend_verification') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn--light auth-submit" type="submit">Send a new link</button>
+    </form>
+    <a class="btn btn--dark auth-submit" href="{{ url_for('profile.profile_page') }}">Back to profile</a>
+  {% elif current_user.is_authenticated and current_user.email_verified %}
+    <div class="form-notice form-notice--success" role="status">Your email address is verified.</div>
+    <a class="btn btn--dark auth-submit" href="{{ url_for('pages.home') }}">Go to dashboard</a>
+  {% elif current_user.is_authenticated %}
+    <p class="auth-intro">Your email is not verified yet. Use the resend button to get a new link.</p>
+    <form class="auth-form" method="post" action="{{ url_for('auth.resend_verification') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn--dark auth-submit" type="submit">Send verification link</button>
+    </form>
+  {% else %}
+    <p class="auth-intro">Open the verification link from your email, or log in to request a new one.</p>
+    <a class="btn btn--dark auth-submit" href="{{ url_for('auth.login') }}">Back to log in</a>
+  {% endif %}
+
+  {% if current_user.is_authenticated %}
+    <p class="auth-switch"><a class="auth-link" href="{{ url_for('pages.home') }}">Back to dashboard</a></p>
+  {% endif %}
+</section>
+{% endblock %}

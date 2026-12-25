@@ -252,8 +252,36 @@
     const closeTrigger = event.target.closest("[data-close-dialog]");
     if (closeTrigger && dialog) {
       dialog.close();
+      return;
+    }
+
+    const dismissVerify = event.target.closest("[data-dismiss-verify]");
+    if (dismissVerify) {
+      const banner = document.getElementById("verify-banner");
+      if (banner && banner.getAttribute("data-dismissible") === "true") {
+        banner.hidden = true;
+        try {
+          window.localStorage.setItem("verify-banner-dismissed", "1");
+        } catch (error) {
+          // Storage may be blocked; dismissing still works for this page.
+        }
+      }
     }
   });
+
+  const verifyBanner = document.getElementById("verify-banner");
+  if (
+    verifyBanner &&
+    verifyBanner.getAttribute("data-dismissible") === "true"
+  ) {
+    try {
+      if (window.localStorage.getItem("verify-banner-dismissed") === "1") {
+        verifyBanner.hidden = true;
+      }
+    } catch (error) {
+      // Ignore storage access errors.
+    }
+  }
 
   const saveAutoApproveBtn = document.getElementById("save-auto-approve");
   if (saveAutoApproveBtn) {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -12,12 +13,15 @@ from io import BytesIO
 from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, request, send_file
+from flask_login import current_user
 from pydantic import ValidationError
 from werkzeug.utils import secure_filename
 
 from adapters import AdapterError, RemoteAdapter
 from db import (
+    count_jobs,
     create_job,
+    delete_user_job_row,
     get_db,
     get_job,
     get_setting,
@@ -48,7 +52,8 @@ from services.processing_mode import (
     save_processing_mode,
 )
 from services.results import load_result, write_result
-from services.runner import enqueue_job
+from services.retention import expires_at
+from services.runner import cancel_or_wait_jobs, enqueue_job
 from services.schema_suggester import (
     SuggestionInvalid,
     mark_suggestion_approved,
@@ -84,6 +89,33 @@ bp = Blueprint("api", __name__, url_prefix="/api")
 
 MAX_FILES_PER_UPLOAD = 10
 _EXCEL_SHEET_FORBIDDEN = re.compile(r"[:\\/?*\[\]]")
+
+# Only Boolean global settings may be saved through /api/settings. Global
+# settings are admin-only; per-user preferences live on the profile page.
+_ALLOWED_SETTINGS_KEYS = {"auto_approve"}
+
+
+def _uid() -> str:
+    return str(current_user.id)
+
+
+def _owned_job(job_id: str) -> dict | None:
+    """Return a job only when it belongs to the signed-in user."""
+    return get_job(job_id, user_id=_uid())
+
+
+def _low_confidence_threshold() -> float:
+    value = getattr(current_user, "low_confidence_threshold", None)
+    if value is not None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            pass
+    return float(current_app.config["LOW_CONFIDENCE_THRESHOLD"])
+
+
+def _is_admin() -> bool:
+    return bool(getattr(current_user, "is_admin", False))
 
 
 def _unique_sheet_name(base: str, used: set[str]) -> str:
@@ -378,27 +410,100 @@ def health_snapshot() -> dict[str, object]:
 @bp.get("/jobs")
 def jobs():
     date_param = (request.args.get("date") or "").strip()
-    search = (request.args.get("search") or "").strip()
+    date_from = (request.args.get("date_from") or "").strip()
+    date_to = (request.args.get("date_to") or "").strip()
+    search = (request.args.get("search") or request.args.get("q") or "").strip()
 
-    if date_param:
+    for value in (date_param, date_from, date_to):
+        if not value:
+            continue
         try:
-            date.fromisoformat(date_param)
+            date.fromisoformat(value)
         except ValueError:
             return _json_error("Invalid date. Use YYYY-MM-DD.")
+    if date_from and date_to and date_from > date_to:
+        return _json_error("Start date must be on or before end date.")
     if len(search) > 100:
         return _json_error("Search text must be 100 characters or fewer.")
 
     status_param = (request.args.get("status") or "").strip()
-    if status_param and status_param not in ["queued", "processing", "review", "ready", "exported", "failed", "expired"]:
+    if status_param and status_param not in [
+        "queued",
+        "processing",
+        "review",
+        "ready",
+        "exported",
+        "failed",
+        "expired",
+    ]:
         return _json_error("Invalid status filter.")
 
-    rows = list_jobs(date_str=date_param or None, search=search or None, status=status_param or None, limit=50)
-    payload = [job_to_dict(row) for row in rows]
+    exported_raw = (request.args.get("exported") or "").strip().lower()
+    if exported_raw in {"1", "true", "yes"}:
+        exported = True
+    elif exported_raw in {"0", "false", "no"}:
+        exported = False
+    elif not exported_raw:
+        exported = None
+    else:
+        return _json_error("Exported filter must be true or false.")
+
+    try:
+        page = max(1, int(request.args.get("page") or 1))
+    except (TypeError, ValueError):
+        return _json_error("Page must be a positive integer.")
+    try:
+        per_page = int(request.args.get("per_page") or 50)
+    except (TypeError, ValueError):
+        return _json_error("per_page must be a positive integer.")
+    per_page = max(1, min(per_page, 100))
+
+    filters = {
+        "user_id": _uid(),
+        "date_str": date_param or None,
+        "search": search or None,
+        "status": status_param or None,
+        "date_from": date_from or None,
+        "date_to": date_to or None,
+        "exported": exported,
+    }
+    total = count_jobs(**filters)
+    pages = max(1, math.ceil(total / per_page))
+    page = min(page, pages)
+    rows = list_jobs(
+        limit=per_page,
+        offset=(page - 1) * per_page,
+        **filters,
+    )
+    user_row = get_db().execute(
+        "SELECT retention_days FROM users WHERE id = ?", (_uid(),)
+    ).fetchone()
+    user_days = user_row["retention_days"] if user_row else None
+    base_hours = float(current_app.config.get("RETENTION_HOURS", 24))
+    max_days = int(current_app.config.get("MAX_USER_RETENTION_DAYS", 90) or 90)
+    payload = []
+    for row in rows:
+        item = job_to_dict(row)
+        item["expires_at"] = expires_at(
+            row.get("created_at"), base_hours, user_days, max_days
+        )
+        payload.append(item)
     return jsonify(
         {
             "jobs": payload,
             "count": len(payload),
-            "filters": {"date": date_param or None, "search": search or None, "status": status_param or None},
+            "total": total,
+            "page": page,
+            "pages": pages,
+            "per_page": per_page,
+            "filters": {
+                "date": date_param or None,
+                "search": search or None,
+                "status": status_param or None,
+                "date_from": date_from or None,
+                "date_to": date_to or None,
+                "exported": exported,
+            },
         }
     )
 
@@ -440,6 +545,8 @@ def remote_health():
 
 @bp.post("/settings/mode")
 def update_processing_mode():
+    if not _is_admin():
+        return _json_error("Admin access is required for global settings.", 403)
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return _json_error("Send a JSON object containing a mode.")
@@ -622,7 +729,7 @@ def _validation_payload(
                     result,
                     suggested_schema,
                     low_confidence_threshold=float(
-                        current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+                        _low_confidence_threshold()
                     ),
                 )
                 payload["suggested_preview"] = {
@@ -636,7 +743,7 @@ def _validation_payload(
         result,
         schema,
         low_confidence_threshold=float(
-            current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+            _low_confidence_threshold()
         ),
     )
     payload.update(
@@ -658,7 +765,7 @@ def _error_json(message: str, status: int = 400, details: str | None = None):
 
 @bp.put("/jobs/<job_id>/records")
 def update_records(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     if job["status"] in {"queued", "processing"}:
@@ -749,15 +856,15 @@ def update_records(job_id: str):
     data_dir = current_app.config["DATA_DIR"]
     pruned = prune_stale_imputations(result, load_imputations(data_dir, job_id))
     write_imputations(data_dir, job_id, pruned)
-    update_job_record(get_db(), job_id, version=new_version)
+    update_job(job_id, user_id=_uid(), version=new_version)
     if job["status"] in {"review", "exported"}:
-        update_job(job_id, status="review")
+        update_job(job_id, user_id=_uid(), status="review")
     return jsonify(_validation_payload(result, result.proposed_schema, new_version))
 
 
 @bp.get("/jobs/<job_id>/imputation")
 def get_job_imputation(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     result = _load_document(job)
@@ -768,7 +875,7 @@ def get_job_imputation(job_id: str):
 
 @bp.post("/jobs/<job_id>/imputation")
 def apply_job_imputation(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     if job["status"] in {"queued", "processing"}:
@@ -799,7 +906,7 @@ def apply_job_imputation(job_id: str):
         data_dir, job_id, prune_stale_imputations(result, merged)
     )
     if job["status"] in {"review", "exported"}:
-        update_job(job_id, status="review")
+        update_job(job_id, user_id=_uid(), status="review")
 
     response_payload = _validation_payload(result, result.proposed_schema)
     response_payload["applied"] = applied
@@ -808,7 +915,7 @@ def apply_job_imputation(job_id: str):
 
 @bp.get("/jobs/<job_id>/validate")
 def validate_job(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     result = _load_document(job)
@@ -819,6 +926,8 @@ def validate_job(job_id: str):
 
 @bp.get("/settings")
 def get_settings():
+    if not _is_admin():
+        return _json_error("Admin access is required for global settings.", 403)
     return jsonify({
         "auto_approve": get_setting(get_db(), "auto_approve", "0"),
     })
@@ -826,10 +935,14 @@ def get_settings():
 
 @bp.put("/settings")
 def update_settings():
+    if not _is_admin():
+        return _json_error("Admin access is required for global settings.", 403)
     payload = request.get_json(silent=True) or {}
     key = payload.get("key")
     value = payload.get("value")
-    if not key or not isinstance(value, bool):
+    if not isinstance(key, str) or key not in _ALLOWED_SETTINGS_KEYS:
+        return _json_error("Unknown setting key.")
+    if not isinstance(value, bool):
         return _json_error("Send {key: string, value: boolean}.")
     set_setting(get_db(), key, "1" if value else "0")
     get_db().commit()
@@ -838,7 +951,7 @@ def update_settings():
 
 @bp.post("/jobs/<job_id>/schema")
 def save_job_schema(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     result = _load_document(job)
@@ -861,13 +974,13 @@ def save_job_schema(job_id: str):
     if approved_record is not None:
         write_suggestion(current_app.config["DATA_DIR"], job_id, approved_record)
     if job["status"] == "exported":
-        update_job(job_id, status="review")
+        update_job(job_id, user_id=_uid(), status="review")
     return jsonify(_validation_payload(result, schema))
 
 
 @bp.get("/jobs/<job_id>/export.xlsx")
 def export_job(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     result = _load_document(job)
@@ -881,7 +994,7 @@ def export_job(job_id: str):
         result,
         schema,
         low_confidence_threshold=float(
-            current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+            _low_confidence_threshold()
         ),
     )
     report_payload = {
@@ -898,13 +1011,13 @@ def export_job(job_id: str):
             schema,
             report_payload,
             low_confidence_threshold=float(
-                current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+                _low_confidence_threshold()
             ),
         )
     except OSError:
         return _json_error("The workbook could not be written.", 500)
 
-    update_job(job_id, status="exported")
+    update_job(job_id, user_id=_uid(), status="exported")
     base_name = secure_filename(Path(job["file_name"]).stem) or "docu-sheet"
     response = send_file(
         export_path,
@@ -920,19 +1033,19 @@ def export_job(job_id: str):
 
 @bp.get("/templates")
 def templates_list():
-    templates = list_saved_templates()
+    templates = list_saved_templates(user_id=_uid())
     return jsonify({"templates": templates, "count": len(templates)})
 
 
 @bp.get("/jobs/<job_id>/templates/match")
 def job_template_matches(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     result = _load_document(job)
     if result is None:
         return _json_error("The extracted result is not available.", 409)
-    matches = rank_templates(result, list_saved_templates())
+    matches = rank_templates(result, list_saved_templates(user_id=_uid()))
     return jsonify(
         {
             "matches": [match.as_dict() for match in matches],
@@ -944,7 +1057,7 @@ def job_template_matches(job_id: str):
 @bp.get("/templates/<template_id>")
 def template_detail(template_id: str):
     try:
-        template = get_saved_template(template_id)
+        template = get_saved_template(template_id, user_id=_uid())
     except TemplateError as exc:
         return _json_error(str(exc), 422)
     if template is None:
@@ -965,7 +1078,7 @@ def templates_create():
     except ValidationError as exc:
         return _error_json("The template schema is invalid.", 400, str(exc))
     try:
-        template = save_schema_template(name, schema)
+        template = save_schema_template(name, schema, user_id=_uid())
     except TemplateError as exc:
         return _json_error(str(exc))
     return jsonify(template), 201
@@ -973,8 +1086,16 @@ def templates_create():
 
 @bp.delete("/templates/<template_id>")
 def templates_delete(template_id: str):
-    if not delete_schema_template(template_id):
+    if get_saved_template(template_id, user_id=_uid()) is None:
         return _json_error("Template not found.", 404)
+    if not delete_schema_template(template_id, user_id=_uid()):
+        return _json_error("Template not found.", 404)
+    if getattr(current_user, "default_template_id", None) == template_id:
+        get_db().execute(
+            "UPDATE users SET default_template_id = NULL WHERE id = ?",
+            (_uid(),),
+        )
+        get_db().commit()
     return jsonify({"deleted": True})
 
 
@@ -1073,9 +1194,10 @@ def upload_documents():
                 extension,
                 stored_name=stored_name,
                 processing_mode=processing_mode,
+                user_id=_uid(),
             )
             enqueue_job(app, job_id)
-            current_job = get_job(job_id) or job
+            current_job = _owned_job(job_id) or job
             created.append(job_to_dict(current_job))
         except (InvalidUploadError, UnsafePathError, IngestionError) as exc:
             error_message = str(exc)
@@ -1119,6 +1241,7 @@ def _requeue_job(job: dict, *, processing_mode: str | None = None) -> dict:
         mode = "offline"
     update_job(
         job["id"],
+        user_id=_uid(),
         status="queued",
         progress=0,
         error=None,
@@ -1127,7 +1250,7 @@ def _requeue_job(job: dict, *, processing_mode: str | None = None) -> dict:
         result_path=None,
     )
     enqueue_job(current_app._get_current_object(), job["id"])
-    current_job = get_job(job["id"]) or job
+    current_job = _owned_job(job["id"]) or job
     payload = job_to_dict(current_job)
     payload.update(
         {
@@ -1140,7 +1263,7 @@ def _requeue_job(job: dict, *, processing_mode: str | None = None) -> dict:
 
 @bp.post("/jobs/<job_id>/retry")
 def retry_job(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     if job["status"] != "failed":
@@ -1155,7 +1278,7 @@ def retry_job(job_id: str):
 
 @bp.post("/jobs/<job_id>/fallback")
 def fallback_job(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     if job["status"] != "failed" or not job.get("fallback_available"):
@@ -1170,7 +1293,7 @@ def fallback_job(job_id: str):
 
 @bp.get("/jobs/<job_id>")
 def job_status(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
 
@@ -1188,7 +1311,7 @@ def job_status(job_id: str):
 
 @bp.get("/jobs/<job_id>/result")
 def job_result(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
 
@@ -1202,7 +1325,7 @@ def job_result(job_id: str):
 
 @bp.get("/jobs/<job_id>/pages/<int:page_number>")
 def job_page(job_id: str, page_number: int):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     if page_number < 1 or (job["pages"] and page_number > int(job["pages"])):
@@ -1230,7 +1353,7 @@ def job_page(job_id: str, page_number: int):
 
 @bp.get("/jobs/<job_id>/analysis")
 def job_analysis(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     analysis = load_analysis(current_app.config["DATA_DIR"], job_id)
@@ -1241,7 +1364,7 @@ def job_analysis(job_id: str):
 
 @bp.post("/jobs/<job_id>/analysis")
 def run_job_analysis(job_id: str):
-    job = get_job(job_id)
+    job = _owned_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
     if not bool(current_app.config.get("ML_ENABLED")):
@@ -1276,6 +1399,7 @@ def verified_records_list():
             current_app.config["DATA_DIR"],
             document_type=document_type,
             field_key=field_key,
+            user_id=_uid(),
         )
     except VerifiedRecordError as exc:
         return _json_error(str(exc), 400)
@@ -1297,15 +1421,20 @@ def verified_records_create():
     else:
         return _json_error("The verified value must be text or a number.", 400)
 
+    source_job_id = payload.get("source_job_id")
+    if source_job_id:
+        if _owned_job(str(source_job_id)) is None:
+            return _json_error("Job not found.", 404)
     try:
         record = create_verified_record(
             current_app.config["DATA_DIR"],
             document_type=str(payload.get("document_type") or "").strip(),
             field_key=str(payload.get("field_key") or "").strip(),
             value=value,
-            source_job_id=payload.get("source_job_id"),
+            source_job_id=source_job_id,
             verified_by=payload.get("verified_by") or "local",
             notes=payload.get("notes"),
+            user_id=_uid(),
         )
     except VerifiedRecordDuplicate as exc:
         return _json_error(str(exc), 409)
@@ -1319,6 +1448,7 @@ def verified_records_delete(record_id: str):
     deleted = delete_verified_record(
         current_app.config["DATA_DIR"],
         record_id,
+        user_id=_uid(),
     )
     if not deleted:
         return _json_error("Verified record not found.", 404)
@@ -1339,7 +1469,7 @@ def export_batch_jobs():
 
     files_data = []
     for job_id in job_ids:
-        job = get_job(job_id)
+        job = _owned_job(job_id)
         if job is None:
             continue
         result = _load_document(job)
@@ -1351,7 +1481,7 @@ def export_batch_jobs():
             result,
             schema,
             low_confidence_threshold=float(
-                current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+                _low_confidence_threshold()
             ),
         )
 
@@ -1370,7 +1500,7 @@ def export_batch_jobs():
                 "summary": report.summary(),
             },
             low_confidence_threshold=float(
-                current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+                _low_confidence_threshold()
             ),
         )
         with open(export_path, "rb") as f:
@@ -1422,7 +1552,7 @@ def merge_batch_export():
     used_sheet_names: set[str] = set()
 
     for job_id in job_ids:
-        job = get_job(job_id)
+        job = _owned_job(job_id)
         if job is None:
             continue
         result = _load_document(job)
@@ -1434,7 +1564,7 @@ def merge_batch_export():
             result,
             schema,
             low_confidence_threshold=float(
-                current_app.config["LOW_CONFIDENCE_THRESHOLD"]
+                _low_confidence_threshold()
             ),
         )
 
@@ -1488,7 +1618,7 @@ def merge_batch_export():
 
 @bp.post("/jobs/delete-batch")
 def delete_batch_jobs():
-    """Delete multiple jobs."""
+    """Delete multiple jobs owned by the signed-in user."""
     payload = request.get_json(silent=True) or {}
     job_ids = payload.get("job_ids", [])
     if not isinstance(job_ids, list) or not job_ids:
@@ -1498,15 +1628,66 @@ def delete_batch_jobs():
 
     from services.cleanup import delete_job_files
 
-    deleted = 0
-    db = get_db()
-    for job_id in job_ids:
-        job = get_job(job_id)
-        if job is not None:
-            delete_job_files(job_id, current_app.config["DATA_DIR"])
-            db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
-            deleted += 1
+    owned_ids = [
+        job_id for job_id in job_ids if _owned_job(job_id) is not None
+    ]
+    wait_seconds = float(current_app.config.get("ACCOUNT_DELETE_WAIT_SECONDS") or 0)
+    still_running = cancel_or_wait_jobs(owned_ids, timeout=wait_seconds)
+    if still_running:
+        return _json_error(
+            "A selected document is still processing. Wait for it to finish, then try again.",
+            409,
+        )
 
-    db.commit()
+    deleted = 0
+    for job_id in owned_ids:
+        delete_job_files(job_id, current_app.config["DATA_DIR"])
+        if delete_user_job_row(job_id, _uid()):
+            deleted += 1
     return jsonify({"deleted": deleted, "count": len(job_ids)})
+
+
+@bp.delete("/jobs/<job_id>")
+def delete_job(job_id: str):
+    """Delete one job and all of its files."""
+    job = _owned_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    wait_seconds = float(current_app.config.get("ACCOUNT_DELETE_WAIT_SECONDS") or 0)
+    still_running = cancel_or_wait_jobs([job_id], timeout=wait_seconds)
+    if still_running:
+        return _json_error(
+            "This document is still processing. Wait for it to finish, then try again.",
+            409,
+        )
+    from services.cleanup import delete_job_files
+
+    removed = delete_job_files(job_id, current_app.config["DATA_DIR"])
+    if not delete_user_job_row(job_id, _uid()):
+        return _json_error("Job not found.", 404)
+    return jsonify({"deleted": True, "id": job_id, "files_removed": removed})
+
+
+@bp.patch("/jobs/<job_id>/label")
+def rename_job(job_id: str):
+    """Rename a job's display label without changing the original file name."""
+    job = _owned_job(job_id)
+    if job is None:
+        return _json_error("Job not found.", 404)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = request.form
+    raw = payload.get("label") if payload is not None else None
+    if raw is None:
+        raw = ""
+    if not isinstance(raw, str):
+        return _json_error("Label must be text.", 400)
+    cleaned = " ".join(raw.split()).strip()
+    if len(cleaned) > 120:
+        return _json_error("Label must be 120 characters or fewer.", 400)
+    if any(ord(ch) < 32 for ch in cleaned):
+        return _json_error("Label contains invalid characters.", 400)
+    label = cleaned or None
+    update_job(job_id, user_id=_uid(), label=label)
+    return jsonify({"id": job_id, "label": label, "file_name": job["file_name"]})
 

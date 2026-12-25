@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Create account · {{ app_name }}{% endblock %}
+
+{% block content %}
+<section class="auth-card" aria-labelledby="signup-title">
+  <p class="eyebrow">{{ 'Set up your workspace' if first_account else 'Join your workspace' }}</p>
+  <h1 id="signup-title">Create account<span class="title-dot">.</span></h1>
+  <p class="auth-intro">Upload documents, review extracted values and export clean spreadsheets.</p>
+
+  {% if first_account %}
+    <div class="form-notice" role="note">This is the first account on this device, so it also manages global settings.</div>
+  {% endif %}
+  {% if claim_enabled and (legacy_counts.jobs or legacy_counts.templates) %}
+    <div class="form-notice" role="note">
+      Existing documents on this device ({{ legacy_counts.jobs }} job{% if legacy_counts.jobs != 1 %}s{% endif %},
+      {{ legacy_counts.templates }} template{% if legacy_counts.templates != 1 %}s{% endif %}) will be linked to this new account.
+    </div>
+  {% endif %}
+
+  {% if errors %}
+    <div class="form-notice form-notice--error" role="alert">Please fix the highlighted fields and try again.</div>
+  {% endif %}
+
+  <form class="auth-form" method="post" action="{{ url_for('auth.signup') }}" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+
+    <label class="form-field" for="signup-name">
+      <span>Your name</span>
+      <input id="signup-name" name="name" type="text" autocomplete="name" maxlength="100"
+             required value="{{ values.name or '' }}" autofocus
+             {% if errors.name %}aria-invalid="true" aria-describedby="signup-name-error"{% endif %}>
+      {% if errors.name %}<small class="form-error" id="signup-name-error">{{ errors.name }}</small>{% endif %}
+    </label>
+
+    <label class="form-field" for="signup-email">
+      <span>Email address</span>
+      <input id="signup-email" name="email" type="email" autocomplete="email" inputmode="email"
+             maxlength="254" required value="{{ values.email or '' }}"
+             {% if errors.email %}aria-invalid="true" aria-describedby="signup-email-error"{% endif %}>
+      {% if errors.email %}<small class="form-error" id="signup-email-error">{{ errors.email }}</small>{% endif %}
+    </label>
+
+    <label class="form-field" for="signup-password">
+      <span>Password</span>
+      <input id="signup-password" name="password" type="password" autocomplete="new-password"
+             minlength="10" maxlength="256" required
+             {% if errors.password %}aria-invalid="true" aria-describedby="signup-password-error"{% endif %}>
+      {% if errors.password %}<small class="form-error" id="signup-password-error">{{ errors.password }}</small>{% endif %}
+      <small class="form-hint">At least 10 characters. Avoid common passwords and words from your name or email.</small>
+    </label>
+
+    <label class="form-field" for="signup-confirm">
+      <span>Confirm password</span>
+      <input id="signup-confirm" name="confirm_password" type="password" autocomplete="new-password"
+             minlength="10" maxlength="256" required
+             {% if errors.confirm_password %}aria-invalid="true" aria-describedby="signup-confirm-error"{% endif %}>
+      {% if errors.confirm_password %}<small class="form-error" id="signup-confirm-error">{{ errors.confirm_password }}</small>{% endif %}
+    </label>
+
+    <label class="checkbox-field" for="signup-remember">
+      <input id="signup-remember" name="remember" type="checkbox" value="1">
+      <span>Keep me signed in on this device</span>
+    </label>
+
+    <button class="btn btn--dark auth-submit" type="submit">
+      Create account
+      <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+    </button>
+  </form>
+
+  <p class="auth-switch">Already have an account? <a class="auth-link" href="{{ url_for('auth.login', next=next) if next else url_for('auth.login') }}">Log in</a></p>
+</section>
+{% endblock %}

@@ -21,6 +21,7 @@ from typing import Any
 from flask import Flask
 
 from db import connect_db, update_job_record
+from services.retention import effective_retention_hours
 from services.storage import JOB_ID_PATTERN, UnsafePathError, safe_job_dir
 
 EXPIRED_ERROR = "Removed after the retention period."
@@ -71,7 +72,10 @@ def _remove_job_files(paths: dict[str, Path], job_id: str) -> tuple[int, int]:
         base = paths.get(key)
         if base is None or not Path(base).is_dir():
             continue
-        for path in Path(base).glob(f"{job_id}.*"):
+        candidates = list(Path(base).glob(f"{job_id}.*"))
+        if key == "exports":
+            candidates += list(Path(base).glob(f"batch_{job_id}.*"))
+        for path in candidates:
             try:
                 path.unlink()
             except OSError:
@@ -92,30 +96,40 @@ def sweep_expired(
     Returns counters for the startup log and tests:
     ``examined``, ``expired``, ``artifacts_removed`` and ``errors``.
     """
-    hours = float(
-        app.config.get("RETENTION_HOURS", 24)
-        if retention_hours is None
-        else retention_hours
-    )
+    base_hours = float(app.config.get("RETENTION_HOURS", 24))
+    hours = float(base_hours if retention_hours is None else retention_hours)
     counts = {"examined": 0, "expired": 0, "artifacts_removed": 0, "errors": 0}
     if hours <= 0:
         return counts
 
-    cutoff = (now or datetime.now()) - timedelta(hours=hours)
+    current = now or datetime.now()
+    max_user_days = int(app.config.get("MAX_USER_RETENTION_DAYS", 90) or 90)
     paths = app.config["PATHS"]
     connection = connect_db(app.config["DATA_DIR"])
     try:
         rows = connection.execute(
             """
-            SELECT id, created_at FROM jobs
-            WHERE status != 'expired' AND is_sample = 0
-            ORDER BY created_at ASC
+            SELECT j.id, j.created_at, u.retention_days AS user_retention_days
+            FROM jobs j
+            LEFT JOIN users u ON u.id = j.user_id
+            WHERE j.status != 'expired' AND j.is_sample = 0
+            ORDER BY j.created_at ASC
             """
         ).fetchall()
         for row in rows:
             counts["examined"] += 1
             created = _parse_created_at(row["created_at"])
-            if created is None or created > cutoff:
+            if created is None:
+                continue
+            row_hours = hours
+            if retention_hours is None:
+                row_hours = effective_retention_hours(
+                    base_hours,
+                    row["user_retention_days"],
+                    max_user_days,
+                )
+            cutoff = current - timedelta(hours=row_hours)
+            if created > cutoff:
                 continue
 
             job_id = str(row["id"])
@@ -192,12 +206,13 @@ def start_cleanup_worker(app: Flask) -> threading.Thread | None:
     return thread
 
 
-def delete_job_files(job_id: str, data_dir: Path | str) -> None:
-    """Delete all artifacts for a job immediately (for manual deletion)."""
+def delete_job_files(job_id: str, data_dir: Path | str) -> int:
+    """Delete all artifacts for a job immediately; return removed count."""
     paths = {
         "uploads": Path(data_dir) / "uploads",
         "pages": Path(data_dir) / "pages",
         "results": Path(data_dir) / "results",
         "exports": Path(data_dir) / "exports",
     }
-    _remove_job_files(paths, job_id)
+    removed, _errors = _remove_job_files(paths, job_id)
+    return removed

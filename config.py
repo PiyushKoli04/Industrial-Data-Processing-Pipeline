@@ -69,6 +69,30 @@ class Settings(BaseSettings):
     ml_timeout: int = 120
     ml_verified_records: bool = False
 
+    # Authentication, sessions and email.
+    claim_legacy_data: bool = False
+    site_url: str = ""
+    session_lifetime_hours: int = 12
+    remember_days: int = 30
+    reset_token_minutes: int = 60
+    verify_token_minutes: int = 1440
+    require_email_verification: bool = False
+    dev_email_links: bool = True
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    lockout_threshold: int = 5
+    lockout_window_minutes: int = 15
+    lockout_minutes: int = 15
+    rate_limit_storage_uri: str = "memory://"
+    max_user_retention_days: int = 90
+    avatar_max_kb: int = 2048
+    account_delete_wait_seconds: float = 30.0
+
 
 def load_settings() -> Settings:
     return Settings()

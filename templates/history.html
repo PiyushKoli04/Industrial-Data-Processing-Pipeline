@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block title %}History · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page history-page">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Your activity</p>
+      <h1>History<span class="title-dot">.</span></h1>
+      <p class="page-intro">Every document you have uploaded, newest first. Files are removed after the retention window.</p>
+    </div>
+    <a class="btn btn--dark" href="{{ url_for('pages.home') }}#upload">
+      <svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg>
+      Upload document
+    </a>
+  </header>
+
+  <p class="history-retention-note">
+    {% if user_retention_days %}
+      Stored files are removed automatically after
+      <strong>{{ user_retention_days }} day{% if user_retention_days != 1 %}s{% endif %}</strong>
+      because your profile keeps history longer than the default.
+    {% else %}
+      Stored files are removed automatically after
+      <strong>{{ retention_hours|round|int }} hour{% if (retention_hours|round|int) != 1 %}s{% endif %}</strong>.
+    {% endif %}
+    <a href="{{ url_for('profile.profile_page') }}#profile-retention">Change retention</a>
+  </p>
+
+  {% if error %}
+    <div class="form-notice form-notice--error" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <form class="history-filters card" method="get" action="{{ url_for('pages.history') }}" role="search" aria-label="Filter history">
+    <label class="form-field history-filters__search" for="history-q">
+      <span>Search</span>
+      <input id="history-q" name="q" type="search" maxlength="100" value="{{ filters.q }}" placeholder="File name or label">
+    </label>
+    <label class="form-field" for="history-status">
+      <span>Status</span>
+      <select id="history-status" name="status">
+        <option value="">All statuses</option>
+        {% for value, label in [('queued', 'Queued'), ('processing', 'Processing'), ('review', 'Needs review'), ('ready', 'Ready'), ('exported', 'Exported'), ('failed', 'Failed'), ('expired', 'Expired')] %}
+          <option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="form-field" for="history-from">
+      <span>From</span>
+      <input id="history-from" name="date_from" type="date" value="{{ filters.date_from }}">
+    </label>
+    <label class="form-field" for="history-to">
+      <span>To</span>
+      <input id="history-to" name="date_to" type="date" value="{{ filters.date_to }}">
+    </label>
+    <label class="form-field" for="history-exported">
+      <span>Exported</span>
+      <select id="history-exported" name="exported">
+        <option value="">Any</option>
+        <option value="1" {% if filters.exported in ('1', 'true', 'yes') %}selected{% endif %}>Exported</option>
+        <option value="0" {% if filters.exported in ('0', 'false', 'no') %}selected{% endif %}>Not exported</option>
+      </select>
+    </label>
+    <div class="history-filters__actions">
+      <button class="btn btn--dark" type="submit">Apply</button>
+      <a class="btn btn--light" href="{{ url_for('pages.history') }}">Reset</a>
+    </div>
+  </form>
+
+  <div class="section-head history-count-head">
+    <div>
+      <p class="eyebrow">Documents</p>
+      <h2>{{ total }} result{% if total != 1 %}s{% endif %}</h2>
+    </div>
+    <span class="section-meta">Page {{ page }} of {{ pages }}</span>
+  </div>
+
+  {% if jobs %}
+    <div class="history-list" role="list" id="history-list">
+      {% for job in jobs %}
+        {% set meta = status_meta(job.status) %}
+        <article class="history-row card" role="listitem" data-history-row="{{ job.id }}" data-file-name="{{ job.file_name }}">
+          <div class="history-row__main">
+            <span class="history-row__icon history-row__icon--{{ meta.tone }}" aria-hidden="true">
+              <svg class="icon{% if job.status == 'processing' %} icon--spin{% endif %}"><use href="#i-{{ meta.icon }}"></use></svg>
+            </span>
+            <div class="history-row__copy">
+              <h3 class="history-row__title" data-job-title="{{ job.id }}">
+                <a href="{{ job.review_url }}">{{ job.label or job.file_name }}</a>
+              </h3>
+              {% if job.label and job.label != job.file_name %}
+                <p class="history-row__file" data-job-file="{{ job.id }}">{{ job.file_name }}</p>
+              {% endif %}
+              <p class="history-row__meta">
+                <span class="status-chip status-chip--{{ meta.tone }}">{{ meta.label }}</span>
+                <span>{{ job.created_label }}</span>
+                <span aria-hidden="true">·</span>
+                <span>{{ job.pages }} page{% if job.pages != 1 %}s{% endif %}</span>
+                <span aria-hidden="true">·</span>
+                <span>{{ job.confidence_label }}</span>
+                {% if job.exported %}
+                  <span class="status-chip status-chip--mint"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> Exported</span>
+                {% else %}
+                  <span class="status-chip status-chip--slate">Not exported</span>
+                {% endif %}
+              </p>
+              <p class="history-row__expiry">
+                {% if job.status == 'expired' %}
+                  Files were removed after retention.
+                {% elif job.expires_at %}
+                  Expires {{ job.expires_at[:16]|replace('T', ' ') }}
+                {% else %}
+                  Retention disabled
+                {% endif %}
+              </p>
+            </div>
+          </div>
+
+          <div class="history-row__actions">
+            <a class="btn btn--dark btn--small" href="{{ job.review_url }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>
+              Open in Review
+            </a>
+            {% if job.can_export %}
+              <a class="btn btn--light btn--small" href="{{ job.export_url }}" download data-reexport-job="{{ job.id }}">
+                <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
+                Re-export
+              </a>
+            {% endif %}
+            {% if job.status not in ('expired',) %}
+              <form class="history-rename" data-rename-job="{{ job.id }}" novalidate>
+                <label class="sr-only" for="label-{{ job.id }}">Rename {{ job.file_name }}</label>
+                <input id="label-{{ job.id }}" name="label" type="text" maxlength="120"
+                       value="{{ job.label or '' }}" placeholder="Add a label">
+                <button class="btn btn--light btn--small" type="submit">Rename</button>
+              </form>
+            {% endif %}
+            <button class="btn btn--light btn--small history-row__delete" type="button"
+                    data-delete-job="{{ job.id }}"
+                    data-job-name="{{ job.label or job.file_name }}"
+                    data-has-files="{{ 'true' if job.status != 'expired' else 'false' }}">
+              <svg class="icon" aria-hidden="true"><use href="#i-delete"></use></svg>
+              Delete
+            </button>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+    <div class="history-empty" id="history-empty" hidden>
+      <div class="empty-panel">
+        <span class="empty-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
+        <h3>No matching documents</h3>
+        <p>Adjust the filters or upload a new document.</p>
+      </div>
+    </div>
+
+    {% if pages > 1 %}
+      <nav class="history-pagination" aria-label="History pages">
+        {% if prev_url %}
+          <a class="btn btn--light" href="{{ prev_url }}">Previous</a>
+        {% else %}
+          <span class="btn btn--light" aria-disabled="true">Previous</span>
+        {% endif %}
+        <span class="history-pagination__status">Page {{ page }} of {{ pages }}</span>
+        {% if next_url %}
+          <a class="btn btn--light" href="{{ next_url }}">Next</a>
+        {% else %}
+          <span class="btn btn--light" aria-disabled="true">Next</span>
+        {% endif %}
+      </nav>
+    {% endif %}
+  {% else %}
+    <div class="empty-panel" id="history-empty">
+      <span class="empty-panel__art" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
+      <h3>No documents yet</h3>
+      <p>Upload a PDF or image and it will appear here with its status, confidence and expiry.</p>
+      <a class="btn btn--dark" href="{{ url_for('pages.home') }}#upload">Upload a document</a>
+    </div>
+  {% endif %}
+
+  <noscript>
+    <p class="muted">Renaming and deleting documents needs JavaScript. Use the document page to edit or delete documents.</p>
+  </noscript>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/history.js') }}" defer></script>
+{% endblock %}

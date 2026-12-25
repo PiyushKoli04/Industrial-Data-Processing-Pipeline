@@ -16,3 +16,6 @@ uvicorn>=0.29,<1
 python-multipart>=0.0.9,<1
 waitress>=3.0,<4
 python-magic-bin>=0.4.14; sys_platform == "win32"
+Flask-Login>=0.6,<1
+argon2-cffi>=23,<26
+Flask-Limiter>=3,<5

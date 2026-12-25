@@ -4,21 +4,33 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
-from flask import Blueprint, abort, current_app, redirect, render_template, url_for
+from flask import Blueprint, abort, current_app, redirect, render_template, request, url_for
+from flask_login import current_user
 
 from config import BASE_DIR
-from db import get_db, get_day_counts, get_job, get_stats, list_jobs, list_templates, get_setting
+from db import (
+    count_jobs,
+    get_db,
+    get_day_counts,
+    get_job,
+    get_stats,
+    list_jobs,
+    list_templates,
+    get_setting,
+)
 from services.classifier import check_training_readiness
 from services.formatting import (
     confidence_label,
     document_type_meta,
     format_created,
+    job_to_dict,
     processing_mode_label,
     status_meta,
 )
 from services.labels import LabelError, load_labels
 from services.ocr import find_tesseract, ocria_model_status
 from services.processing_mode import current_processing_mode, remote_configuration
+from services.retention import expires_at, retention_hours_for_user
 from services.storage import UnsafePathError, safe_job_dir, safe_join
 
 bp = Blueprint("pages", __name__)
@@ -34,10 +46,10 @@ def _get_setting(key: str, default: str | None = None) -> str | None:
     return _get_setting_direct(get_db(), key, default)
 
 
-def _week_days() -> list[dict[str, object]]:
+def _week_days(user_id: str) -> list[dict[str, object]]:
     today = date.today()
     start = today - timedelta(days=6)
-    counts = get_day_counts(start.isoformat(), today.isoformat())
+    counts = get_day_counts(start.isoformat(), today.isoformat(), user_id=user_id)
 
     days: list[dict[str, object]] = []
     for offset in range(7):
@@ -58,7 +70,7 @@ def _week_days() -> list[dict[str, object]]:
 
 @bp.get("/")
 def home():
-    jobs = list_jobs(limit=50)
+    jobs = list_jobs(limit=50, user_id=current_user.id)
     for job in jobs:
         job["doc_type"] = (
             document_type_meta(job["document_type"], job.get("document_type_confidence"))
@@ -68,7 +80,7 @@ def home():
     return render_template(
         "index.html",
         jobs=jobs,
-        days=_week_days(),
+        days=_week_days(current_user.id),
         today_label=_today_label(),
         status_meta=status_meta,
     )
@@ -198,7 +210,7 @@ def _document_type_meta(result: dict | None) -> dict[str, object]:
 
 @bp.get("/jobs/<job_id>")
 def job_detail(job_id: str):
-    job = get_job(job_id)
+    job = get_job(job_id, user_id=current_user.id)
     if job is None:
         abort(404)
 
@@ -247,9 +259,19 @@ def job_detail(job_id: str):
     )
 
 
+def _low_confidence_threshold() -> float:
+    user_value = getattr(current_user, "low_confidence_threshold", None)
+    if user_value is not None:
+        try:
+            return float(user_value)
+        except (TypeError, ValueError):
+            pass
+    return float(current_app.config["LOW_CONFIDENCE_THRESHOLD"])
+
+
 @bp.get("/jobs/<job_id>/review")
 def review(job_id: str):
-    job = get_job(job_id)
+    job = get_job(job_id, user_id=current_user.id)
     if job is None:
         abort(404)
     result, page_items = _job_artifacts(job)
@@ -273,15 +295,13 @@ def review(job_id: str):
         images_available=any(
             bool(page.get("image_available")) for page in page_items
         ),
-        low_confidence_threshold=float(
-            current_app.config["LOW_CONFIDENCE_THRESHOLD"]
-        ),
+        low_confidence_threshold=_low_confidence_threshold(),
     )
 
 
 @bp.get("/templates")
 def templates():
-    rows = list_templates()
+    rows = list_templates(user_id=current_user.id)
     cards = []
     for row in rows:
         column_count = 0
@@ -306,7 +326,7 @@ def templates():
 
 @bp.get("/stats")
 def stats():
-    data = get_stats()
+    data = get_stats(user_id=current_user.id)
     breakdown = [
         {
             "status": status,
@@ -381,6 +401,7 @@ def settings():
     remote = remote_configuration()
     return render_template(
         "settings.html",
+        is_admin=bool(getattr(current_user, "is_admin", False)),
         settings={
             "mode": "Connected" if mode == "online" else "Standard",
             "mode_key": mode,
@@ -400,7 +421,7 @@ def settings():
             "retention_hours": current_app.config["RETENTION_HOURS"],
             "max_upload_mb": current_app.config["MAX_UPLOAD_MB"],
             "max_pages": current_app.config["MAX_PAGES"],
-            "low_confidence_threshold": current_app.config["LOW_CONFIDENCE_THRESHOLD"],
+            "low_confidence_threshold": _low_confidence_threshold(),
             "classification_confidence_threshold": current_app.config[
                 "CLASSIFICATION_CONFIDENCE_THRESHOLD"
             ],
@@ -416,4 +437,114 @@ def settings():
                 "AUTO_APPROVE_THRESHOLD", 0.85
             ),
         },
+    )
+
+
+@bp.get("/history")
+def history():
+    user_row = get_db().execute(
+        "SELECT retention_days FROM users WHERE id = ?", (current_user.id,)
+    ).fetchone()
+    user_retention_days = user_row["retention_days"] if user_row else None
+    base_hours = float(current_app.config.get("RETENTION_HOURS", 24))
+    max_days = int(current_app.config.get("MAX_USER_RETENTION_DAYS", 90) or 90)
+
+    search = (request.args.get("q") or "").strip()[:100]
+    status = (request.args.get("status") or "").strip()
+    if status and status not in ("queued", "processing", "review", "ready", "exported", "failed", "expired"):
+        status = ""
+    date_from = (request.args.get("date_from") or "").strip()
+    date_to = (request.args.get("date_to") or "").strip()
+    error = None
+    for value in (date_from, date_to):
+        if value:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                error = "Use YYYY-MM-DD for date filters."
+                date_from = ""
+                date_to = ""
+                break
+    exported_raw = (request.args.get("exported") or "").strip().lower()
+    exported = True if exported_raw in {"1", "true", "yes"} else (
+        False if exported_raw in {"0", "false", "no"} else None
+    )
+
+    try:
+        page = max(1, int(request.args.get("page") or 1))
+    except (TypeError, ValueError):
+        page = 1
+    per_page = 10
+    filters = {
+        "user_id": current_user.id,
+        "search": search or None,
+        "status": status or None,
+        "date_from": date_from or None,
+        "date_to": date_to or None,
+        "exported": exported,
+    }
+    total = count_jobs(**filters)
+    pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, pages)
+    rows = list_jobs(
+        limit=per_page,
+        offset=(page - 1) * per_page,
+        **filters,
+    )
+    jobs = []
+    for row in rows:
+        payload = job_to_dict(row)
+        job_expires = expires_at(
+            row.get("created_at"), base_hours, user_retention_days, max_days
+        )
+        payload["label"] = row.get("label")
+        payload["exported"] = row.get("status") == "exported"
+        payload["expires_at"] = job_expires
+        payload["review_url"] = (
+            url_for("pages.review", job_id=row["id"])
+            if row.get("result_path")
+            else url_for("pages.job_detail", job_id=row["id"])
+        )
+        payload["can_export"] = bool(row.get("result_path"))
+        payload["export_url"] = url_for("api.export_job", job_id=row["id"])
+        jobs.append(payload)
+
+    def _page_url(number: int) -> str:
+        args = {"page": number}
+        if search:
+            args["q"] = search
+        if status:
+            args["status"] = status
+        if date_from:
+            args["date_from"] = date_from
+        if date_to:
+            args["date_to"] = date_to
+        if exported_raw:
+            args["exported"] = exported_raw
+        return url_for("pages.history", **args)
+
+    return render_template(
+        "history.html",
+        jobs=jobs,
+        total=total,
+        page=page,
+        pages=pages,
+        per_page=per_page,
+        prev_url=_page_url(page - 1) if page > 1 else None,
+        next_url=_page_url(page + 1) if page < pages else None,
+        filters={
+            "q": search,
+            "status": status,
+            "date_from": date_from,
+            "date_to": date_to,
+            "exported": exported_raw,
+        },
+        error=error,
+        base_retention_hours=base_hours,
+        retention_hours=retention_hours_for_user(
+            current_app.config,
+            {"retention_days": user_retention_days},
+        ),
+        user_retention_days=user_retention_days,
+        max_retention_days=max_days,
     )

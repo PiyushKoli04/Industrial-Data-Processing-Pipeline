@@ -341,3 +341,42 @@ Uploaded source files live under `data/uploads/<job_id>/`, page images under `da
 - The local model adapter expects an OpenAI-compatible endpoint (`LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`). It works with Ollama's `/v1` compatibility layer and llama.cpp server. The hosted adapter additionally requires `HOSTED_LLM_ENABLED=true`.
 - `scripts/train_classifier.py` refuses to train until every content type has 30 verified labels and `unknown` has 20. Install `scikit-learn` and `joblib` only when the gate is met.
 - Labelled samples must be synthetic or anonymized. `labels/README.md` documents the format, privacy rules and the 30/20 verified-sample gate.
+
+## Accounts, authentication and per-user data
+
+Every job, stored file, export, template, verified record and preference is
+scoped to the signed-in account. Opening another account's job or template
+returns 404, and batch actions only touch documents you own.
+
+- **Sign up / log in:** email and password with Argon2id hashing, minimum 10
+  characters and a common-password blocklist. Sessions use `HttpOnly`,
+  `SameSite=Lax` cookies with `Secure` enabled outside localhost. Optional
+  "remember me" extends the session to `REMEMBER_DAYS`.
+- **Password reset:** single-use, expiring token sent by email. Configure SMTP
+  with the `SMTP_*` variables. Without SMTP, local development prints the link
+  to the console only (`DEV_EMAIL_LINKS=true`, never on Render).
+- **Email verification:** optional and dismissible by default; changing your
+  email always requires confirming the new address.
+- **Brute-force protection:** Flask-Limiter rate limits on login, signup,
+  forgot/reset and verification resend, plus a per-email lockout that applies
+  across all IPs. Login failures never reveal whether the email exists.
+- **CSRF:** every state-changing request (forms and JSON APIs) requires the
+  session CSRF token; the bundled JavaScript sends it as `X-CSRF-Token`.
+- **Admin-only global settings:** processing mode and auto-approve are managed
+  by the first account (administrator). Per-user preferences — display name,
+  avatar, default template, low-confidence threshold (0.50–0.95) and longer
+  history retention (up to `MAX_USER_RETENTION_DAYS`, never shorter than
+  `RETENTION_HOURS`) — live on **Profile**.
+- **History:** `/history` lists your documents newest first with status, upload
+  date, pages, average confidence, exported flag, expiry and search/filter/
+  pagination controls. Rename, reopen in Review, re-export and delete (removing
+  stored files) are available there.
+- **Account deletion:** Profile shows exactly what will be deleted, asks for
+  your password, cancels queued jobs and waits for running jobs before removing
+  jobs, files, exports, templates, verified records, tokens and avatar.
+- **Legacy data:** rows created before accounts existed (`user_id IS NULL`) stay
+  inaccessible until claimed. Set `CLAIM_LEGACY_DATA=true` before creating the
+  first account, or run `flask claim-legacy-data --email you@example.com`.
+- **Rate-limit storage:** the default in-memory limiter is intended for a
+  single worker process. Set `RATELIMIT_STORAGE_URI` to a shared backend when
+  running multiple workers.

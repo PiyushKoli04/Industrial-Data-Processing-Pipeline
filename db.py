@@ -13,6 +13,7 @@ STATUS_ORDER = ["queued", "processing", "review", "ready", "exported", "failed",
 JOBS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
+    user_id TEXT,
     file_name TEXT NOT NULL,
     stored_name TEXT,
     file_ext TEXT NOT NULL DEFAULT '',
@@ -37,7 +38,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     error_message TEXT,
     review_status TEXT NOT NULL DEFAULT 'needs_review',
     auto_approved INTEGER NOT NULL DEFAULT 0,
-    version INTEGER NOT NULL DEFAULT 1
+    version INTEGER NOT NULL DEFAULT 1,
+    label TEXT
 );
 """
 
@@ -45,8 +47,50 @@ SCHEMA = JOBS_TABLE_SQL + """
 CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
 
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    avatar_filename TEXT,
+    default_template_id TEXT,
+    low_confidence_threshold REAL,
+    retention_days INTEGER,
+    email_verified_at TEXT,
+    pending_email TEXT,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    auth_version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    new_email TEXT,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_tokens_user
+    ON email_tokens (user_id, purpose);
+
+CREATE TABLE IF NOT EXISTS login_failures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    attempted_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_login_failures_email
+    ON login_failures (email, attempted_at);
+
 CREATE TABLE IF NOT EXISTS templates (
     id TEXT PRIMARY KEY,
+    user_id TEXT,
     name TEXT NOT NULL,
     schema_json TEXT NOT NULL,
     created_at TEXT NOT NULL
@@ -59,6 +103,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 CREATE TABLE IF NOT EXISTS verified_records (
     id TEXT PRIMARY KEY,
+    user_id TEXT,
     document_type TEXT NOT NULL,
     field_key TEXT NOT NULL,
     value TEXT NOT NULL,
@@ -66,7 +111,7 @@ CREATE TABLE IF NOT EXISTS verified_records (
     verified_by TEXT,
     verified_at TEXT NOT NULL,
     notes TEXT,
-    UNIQUE (document_type, field_key, value)
+    UNIQUE (user_id, document_type, field_key, value)
 );
 
 CREATE INDEX IF NOT EXISTS idx_verified_records_lookup
@@ -96,10 +141,26 @@ def init_db() -> None:
     db.execute("PRAGMA journal_mode = WAL")
     db.executescript(SCHEMA)
     _migrate_jobs(db)
+    _migrate_table_column(db, "templates", "user_id", "TEXT")
+    _migrate_verified_records(db)
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_jobs_user_created "
+        "ON jobs (user_id, created_at DESC)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_templates_user "
+        "ON templates (user_id, created_at DESC)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_verified_records_user "
+        "ON verified_records (user_id, document_type, field_key)"
+    )
     db.commit()
 
 
 _JOB_COLUMN_MIGRATIONS = {
+    "user_id": "TEXT",
+    "label": "TEXT",
     "stored_name": "TEXT",
     "processing_mode": "TEXT NOT NULL DEFAULT 'offline'",
     "fallback_available": "INTEGER NOT NULL DEFAULT 0",
@@ -177,6 +238,65 @@ def _migrate_jobs(db: sqlite3.Connection) -> None:
         _rebuild_jobs_table(db)
 
 
+def _migrate_table_column(
+    db: sqlite3.Connection,
+    table: str,
+    column: str,
+    definition: str,
+) -> None:
+    columns = {
+        row["name"]
+        for row in db.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+    if column not in columns:
+        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+_VERIFIED_RECORDS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS verified_records (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    document_type TEXT NOT NULL,
+    field_key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    source_job_id TEXT,
+    verified_by TEXT,
+    verified_at TEXT NOT NULL,
+    notes TEXT,
+    UNIQUE (user_id, document_type, field_key, value)
+);
+"""
+
+
+def _migrate_verified_records(db: sqlite3.Connection) -> None:
+    """Add user_id and make uniqueness per user on older databases."""
+    table = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'verified_records'"
+    ).fetchone()
+    if table is None or not table["sql"]:
+        return
+    if "user_id" in table["sql"] and "user_id, document_type" in table["sql"]:
+        return
+    old_columns = [
+        row["name"]
+        for row in db.execute("PRAGMA table_info(verified_records)").fetchall()
+    ]
+    db.execute("DROP TABLE IF EXISTS verified_records_migration_old")
+    db.execute("ALTER TABLE verified_records RENAME TO verified_records_migration_old")
+    db.execute(_VERIFIED_RECORDS_TABLE_SQL)
+    new_columns = {
+        row["name"]
+        for row in db.execute("PRAGMA table_info(verified_records)").fetchall()
+    }
+    columns = [name for name in old_columns if name in new_columns]
+    quoted = ", ".join(f'"{name}"' for name in columns)
+    db.execute(
+        f"INSERT INTO verified_records ({quoted}) "
+        f"SELECT {quoted} FROM verified_records_migration_old"
+    )
+    db.execute("DROP TABLE verified_records_migration_old")
+
+
 def connect_db(data_dir: str | Path) -> sqlite3.Connection:
     """Open an independent connection for a background worker thread."""
     path = Path(data_dir) / "app.db"
@@ -200,19 +320,21 @@ def create_job(
     stored_name: str | None = None,
     processing_mode: str = "offline",
     consent_at: str | None = None,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     now = _now()
     db = get_db()
     db.execute(
         """
         INSERT INTO jobs (
-            id, file_name, stored_name, file_ext, status, progress, pages,
+            id, user_id, file_name, stored_name, file_ext, status, progress, pages,
             created_at, updated_at, is_sample, processing_mode, consent_at,
             stage, page_current, page_total, error_message, review_status, auto_approved
-        ) VALUES (?, ?, ?, ?, 'queued', 0, 0, ?, ?, 0, ?, ?, 'uploaded', 0, 0, NULL, 'needs_review', 0)
+        ) VALUES (?, ?, ?, ?, ?, 'queued', 0, 0, ?, ?, 0, ?, ?, 'uploaded', 0, 0, NULL, 'needs_review', 0)
         """,
         (
             job_id,
+            user_id,
             file_name,
             stored_name or file_name,
             file_ext,
@@ -249,6 +371,7 @@ _UPDATE_FIELDS = {
     "review_status",
     "auto_approved",
     "version",
+    "label",
 }
 
 
@@ -270,8 +393,26 @@ def update_job_record(
     connection.commit()
 
 
-def update_job(job_id: str, **fields: Any) -> None:
-    update_job_record(get_db(), job_id, **fields)
+def update_job(
+    job_id: str,
+    *,
+    user_id: str | None = None,
+    **fields: Any,
+) -> None:
+    """Update a job, optionally restricted to its owning user."""
+    if user_id is None:
+        update_job_record(get_db(), job_id, **fields)
+        return
+    updates = {key: value for key, value in fields.items() if key in _UPDATE_FIELDS}
+    if not updates:
+        return
+    updates.setdefault("updated_at", _now())
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    get_db().execute(
+        f"UPDATE jobs SET {assignments} WHERE id = ? AND user_id = ?",
+        (*updates.values(), job_id, user_id),
+    )
+    get_db().commit()
 
 
 def get_job_record(
@@ -316,59 +457,201 @@ def _like_escape(value: str) -> str:
     return value.replace("~", "~~").replace("%", "~%").replace("_", "~_")
 
 
-def list_jobs(
+def _job_where(
+    *,
+    user_id: str | None = None,
     date_str: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     search: str | None = None,
     status: str | None = None,
-    limit: int = 50,
-) -> list[dict[str, Any]]:
+    exported: bool | None = None,
+) -> tuple[list[str], list[Any]]:
     where: list[str] = []
     params: list[Any] = []
+
+    if user_id is not None:
+        where.append("user_id = ?")
+        params.append(user_id)
 
     if date_str:
         where.append("substr(created_at, 1, 10) = ?")
         params.append(date_str)
 
+    if date_from:
+        where.append("substr(created_at, 1, 10) >= ?")
+        params.append(date_from)
+
+    if date_to:
+        where.append("substr(created_at, 1, 10) <= ?")
+        params.append(date_to)
+
     if search:
-        where.append("file_name LIKE ? ESCAPE '~'")
-        params.append(f"%{_like_escape(search)}%")
+        where.append(
+            "(file_name LIKE ? ESCAPE '~' OR COALESCE(label, '') LIKE ? ESCAPE '~')"
+        )
+        pattern = f"%{_like_escape(search)}%"
+        params.extend([pattern, pattern])
 
     if status and status in STATUS_ORDER:
         where.append("status = ?")
         params.append(status)
 
+    if exported is True:
+        where.append("status = 'exported'")
+    elif exported is False:
+        where.append("status != 'exported'")
+
+    return where, params
+
+
+def list_jobs(
+    date_str: str | None = None,
+    search: str | None = None,
+    status: str | None = None,
+    limit: int = 50,
+    *,
+    user_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    exported: bool | None = None,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    where, params = _job_where(
+        user_id=user_id,
+        date_str=date_str,
+        date_from=date_from,
+        date_to=date_to,
+        search=search,
+        status=status,
+        exported=exported,
+    )
     sql = "SELECT * FROM jobs"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
+    sql += " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"
     params.append(max(1, min(limit, 100)))
-
+    params.append(max(0, int(offset)))
     return _rows(get_db().execute(sql, params).fetchall())
 
 
-def get_job(job_id: str) -> dict[str, Any] | None:
-    row = get_db().execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+def count_jobs(
+    date_str: str | None = None,
+    search: str | None = None,
+    status: str | None = None,
+    *,
+    user_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    exported: bool | None = None,
+) -> int:
+    where, params = _job_where(
+        user_id=user_id,
+        date_str=date_str,
+        date_from=date_from,
+        date_to=date_to,
+        search=search,
+        status=status,
+        exported=exported,
+    )
+    sql = "SELECT COUNT(*) FROM jobs"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    return int(get_db().execute(sql, params).fetchone()[0])
+
+
+def get_job(job_id: str, user_id: str | None = None) -> dict[str, Any] | None:
+    if user_id is None:
+        row = get_db().execute(
+            "SELECT * FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+    else:
+        row = get_db().execute(
+            "SELECT * FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id)
+        ).fetchone()
     return dict(row) if row else None
 
 
-def get_day_counts(start_date: str, end_date: str) -> dict[str, int]:
-    rows = get_db().execute(
-        """
+def get_user_job(job_id: str, user_id: str) -> dict[str, Any] | None:
+    """Return a job only when it belongs to ``user_id``."""
+    return get_job(job_id, user_id=user_id)
+
+
+def delete_user_job_row(job_id: str, user_id: str) -> bool:
+    cursor = get_db().execute(
+        "DELETE FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id)
+    )
+    get_db().commit()
+    return cursor.rowcount > 0
+
+
+def claim_legacy_data(user_id: str) -> dict[str, int]:
+    """Assign unowned legacy rows to ``user_id`` once."""
+    db = get_db()
+    jobs = db.execute(
+        "UPDATE jobs SET user_id = ? WHERE user_id IS NULL", (user_id,)
+    ).rowcount
+    templates = db.execute(
+        "UPDATE templates SET user_id = ? WHERE user_id IS NULL", (user_id,)
+    ).rowcount
+    records = db.execute(
+        "UPDATE verified_records SET user_id = ? WHERE user_id IS NULL", (user_id,)
+    ).rowcount
+    db.commit()
+    return {"jobs": jobs, "templates": templates, "verified_records": records}
+
+
+def count_legacy_data() -> dict[str, int]:
+    db = get_db()
+    return {
+        "jobs": int(
+            db.execute("SELECT COUNT(*) FROM jobs WHERE user_id IS NULL").fetchone()[0]
+        ),
+        "templates": int(
+            db.execute(
+                "SELECT COUNT(*) FROM templates WHERE user_id IS NULL"
+            ).fetchone()[0]
+        ),
+    }
+
+
+def get_day_counts(
+    start_date: str,
+    end_date: str,
+    user_id: str | None = None,
+) -> dict[str, int]:
+    sql = """
         SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS count
         FROM jobs
         WHERE substr(created_at, 1, 10) BETWEEN ? AND ?
-        GROUP BY day
-        """,
-        (start_date, end_date),
-    ).fetchall()
+    """
+    params: list[Any] = [start_date, end_date]
+    if user_id is not None:
+        sql += " AND user_id = ?"
+        params.append(user_id)
+    sql += " GROUP BY day"
+    rows = get_db().execute(sql, params).fetchall()
     return {row["day"]: row["count"] for row in rows}
 
 
-def get_stats() -> dict[str, Any]:
+def get_stats(user_id: str | None = None) -> dict[str, Any]:
     db = get_db()
+    job_filter = ""
+    job_params: list[Any] = []
+    template_filter = ""
+    template_params: list[Any] = []
+    if user_id is not None:
+        job_filter = " WHERE user_id = ?"
+        job_params = [user_id]
+        template_filter = " WHERE user_id = ?"
+        template_params = [user_id]
+
     status_counts = {status: 0 for status in STATUS_ORDER}
     for row in db.execute(
-        "SELECT status, COUNT(*) AS count FROM jobs GROUP BY status"
+        "SELECT status, COUNT(*) AS count FROM jobs"
+        + job_filter
+        + " GROUP BY status",
+        job_params,
     ).fetchall():
         status_counts[row["status"]] = row["count"]
 
@@ -380,8 +663,13 @@ def get_stats() -> dict[str, Any]:
             AVG(confidence) AS avg_confidence
         FROM jobs
         """
+        + job_filter,
+        job_params,
     ).fetchone()
-    template_count = db.execute("SELECT COUNT(*) FROM templates").fetchone()[0]
+    template_count = db.execute(
+        "SELECT COUNT(*) FROM templates" + template_filter,
+        template_params,
+    ).fetchone()[0]
 
     return {
         "total": totals["total"],
@@ -392,23 +680,34 @@ def get_stats() -> dict[str, Any]:
     }
 
 
-def list_templates() -> list[dict[str, Any]]:
-    return _rows(
-        get_db()
-        .execute("SELECT * FROM templates ORDER BY created_at DESC, name ASC")
-        .fetchall()
-    )
+def list_templates(user_id: str | None = None) -> list[dict[str, Any]]:
+    if user_id is None:
+        rows = get_db().execute(
+            "SELECT * FROM templates ORDER BY created_at DESC, name ASC"
+        ).fetchall()
+    else:
+        rows = get_db().execute(
+            "SELECT * FROM templates WHERE user_id = ? "
+            "ORDER BY created_at DESC, name ASC",
+            (user_id,),
+        ).fetchall()
+    return _rows(rows)
 
 
-def create_template(template_id: str, name: str, schema_json: str) -> dict[str, Any]:
+def create_template(
+    template_id: str,
+    name: str,
+    schema_json: str,
+    user_id: str | None = None,
+) -> dict[str, Any]:
     now = _now()
     db = get_db()
     db.execute(
         """
-        INSERT INTO templates (id, name, schema_json, created_at)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO templates (id, user_id, name, schema_json, created_at)
+        VALUES (?, ?, ?, ?, ?)
         """,
-        (template_id, name, schema_json, now),
+        (template_id, user_id, name, schema_json, now),
     )
     db.commit()
     row = db.execute(
@@ -419,15 +718,32 @@ def create_template(template_id: str, name: str, schema_json: str) -> dict[str, 
     return dict(row)
 
 
-def get_template(template_id: str) -> dict[str, Any] | None:
-    row = get_db().execute(
-        "SELECT * FROM templates WHERE id = ?", (template_id,)
-    ).fetchone()
+def get_template(
+    template_id: str,
+    user_id: str | None = None,
+) -> dict[str, Any] | None:
+    if user_id is None:
+        row = get_db().execute(
+            "SELECT * FROM templates WHERE id = ?", (template_id,)
+        ).fetchone()
+    else:
+        row = get_db().execute(
+            "SELECT * FROM templates WHERE id = ? AND user_id = ?",
+            (template_id, user_id),
+        ).fetchone()
     return dict(row) if row else None
 
 
-def delete_template(template_id: str) -> bool:
-    cursor = get_db().execute("DELETE FROM templates WHERE id = ?", (template_id,))
+def delete_template(template_id: str, user_id: str | None = None) -> bool:
+    if user_id is None:
+        cursor = get_db().execute(
+            "DELETE FROM templates WHERE id = ?", (template_id,)
+        )
+    else:
+        cursor = get_db().execute(
+            "DELETE FROM templates WHERE id = ? AND user_id = ?",
+            (template_id, user_id),
+        )
     get_db().commit()
     return cursor.rowcount > 0
 

@@ -24,10 +24,14 @@
           Documents are processed inside the app. Nothing is uploaded. Switch to Connected mode if a service is configured and you want faster extraction.
         {% endif %}
       </p>
+      {% if is_admin %}
       <div class="mode-switch" role="group" aria-label="Processing mode">
         <button class="mode-option{% if settings.mode_key == 'offline' %} is-active{% endif %}" type="button" data-mode-choice="offline" aria-pressed="{{ 'true' if settings.mode_key == 'offline' else 'false' }}">Standard</button>
         <button class="mode-option{% if settings.mode_key == 'online' %} is-active{% endif %}" type="button" data-mode-choice="online" aria-pressed="{{ 'true' if settings.mode_key == 'online' else 'false' }}"{% if not settings.remote.configured %} disabled title="Configure the service URL and token first"{% endif %}>Connected</button>
       </div>
+      {% else %}
+      <p class="muted settings-fineprint" role="note">Processing mode is a global setting managed by an administrator. Your documents currently use {{ settings.mode }} mode.</p>
+      {% endif %}
       <span class="settings-badge" id="mode-badge"><span class="status-dot" aria-hidden="true"></span> {{ 'Connected · ready' if settings.mode_key == 'online' else 'Standard by default' }}</span>
       <p class="mode-status" id="mode-status" aria-live="polite"></p>
       {% if not settings.remote.configured %}
@@ -91,6 +95,7 @@
       <p class="eyebrow">Automation</p>
       <h2>Auto-approve settings</h2>
       <p>Automatically mark jobs as ready when confidence meets the threshold.</p>
+      {% if is_admin %}
       <label class="checkbox-field settings-toggle" for="auto-approve-toggle">
         <input type="checkbox" id="auto-approve-toggle" {% if settings.auto_approve == "1" %}checked{% endif %}>
         <span>Enable auto-approve (default: OFF)</span>
@@ -100,6 +105,9 @@
         <button class="btn btn--light btn--small" type="button" id="save-auto-approve">Save setting</button>
         <span class="settings-save-status" id="auto-approve-status"></span>
       </div>
+      {% else %}
+      <p class="muted settings-fineprint" role="note">Auto-approve is a global setting managed by an administrator. It is currently {{ 'ON' if settings.auto_approve == '1' else 'OFF' }}.</p>
+      {% endif %}
     </section>
 
     <section class="settings-card">

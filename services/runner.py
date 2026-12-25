@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from flask import Flask
 
@@ -32,6 +33,7 @@ from services.suggestion_store import write_suggestion
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docu-sheet-worker")
 _active: set[str] = set()
+_futures: dict[str, Future] = {}
 _active_lock = threading.Lock()
 
 REMOTE_PAGE_ENGINE = "remote"
@@ -49,11 +51,16 @@ def enqueue_job(app: Flask, job_id: str) -> None:
         _active.add(job_id)
 
     try:
-        _executor.submit(_run_guarded, app, job_id)
+        future = _executor.submit(_run_guarded, app, job_id)
     except RuntimeError:
         with _active_lock:
             _active.discard(job_id)
         raise
+    with _active_lock:
+        # If the job already finished before we stored the future, do not keep
+        # a stale reference around.
+        if job_id in _active:
+            _futures[job_id] = future
 
 
 def _run_guarded(app: Flask, job_id: str) -> None:
@@ -62,6 +69,36 @@ def _run_guarded(app: Flask, job_id: str) -> None:
     finally:
         with _active_lock:
             _active.discard(job_id)
+            _futures.pop(job_id, None)
+
+
+def cancel_or_wait_jobs(job_ids: Iterable[str], timeout: float = 30.0) -> list[str]:
+    """Cancel queued jobs and wait for running ones to stop.
+
+    Returns the ids that are still running after ``timeout`` seconds. Pending
+    (not yet started) futures are cancelled and treated as stopped. This is
+    used before account deletion so the worker cannot recreate files after
+    they have been removed.
+    """
+    remaining = {str(job_id) for job_id in job_ids}
+    if not remaining:
+        return []
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    with _active_lock:
+        for job_id in list(remaining):
+            future = _futures.get(job_id)
+            if future is not None and future.cancel():
+                _futures.pop(job_id, None)
+                _active.discard(job_id)
+                remaining.discard(job_id)
+    while remaining:
+        with _active_lock:
+            still_running = remaining & _active
+        if not still_running:
+            return []
+        if time.monotonic() >= deadline:
+            return sorted(still_running)
+        time.sleep(0.02)
 
 
 def _confidence(pages: list[PageResult]) -> float | None:
