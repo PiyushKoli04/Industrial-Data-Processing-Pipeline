@@ -13,3 +13,5 @@ htmlcov/
 *.xlsx
 *.log
 fixtures/
+*service-account*.json
+*firebase-adminsdk*.json

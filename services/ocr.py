@@ -42,10 +42,12 @@ class PageOcr:
 
     @property
     def word_count(self) -> int:
+        """Return the number of recognised words on this page."""
         return len(self.words)
 
 
 def tesseract_candidates(configured: str = "") -> list[str]:
+    """Return candidate paths for the Tesseract executable."""
     candidates: list[str] = []
     if configured:
         candidates.append(configured.strip())
@@ -68,6 +70,7 @@ def tesseract_candidates(configured: str = "") -> list[str]:
 
 
 def find_tesseract(configured: str = "") -> Path | None:
+    """Return the first existing Tesseract executable path, or None."""
     for candidate in tesseract_candidates(configured):
         path = Path(candidate).expanduser()
         if path.is_file():
@@ -84,6 +87,7 @@ class TesseractEngine:
         language: str = "eng",
         timeout: int = 120,
     ) -> None:
+        """Configure the Tesseract OCR engine adapter."""
         self.binary = Path(binary) if binary else None
         self.language = language
         self.timeout = timeout
@@ -91,6 +95,7 @@ class TesseractEngine:
         self._version = ""
 
     def _ensure_ready(self) -> None:
+        """Verify that Tesseract and the configured language data are usable."""
         if self._checked:
             return
 
@@ -126,10 +131,12 @@ class TesseractEngine:
 
     @property
     def version(self) -> str:
+        """Return the installed Tesseract version string."""
         self._ensure_ready()
         return self._version
 
     def _run(self, image: np.ndarray, psm: int) -> PageOcr:
+        """Execute Tesseract with the given page segmentation mode."""
         try:
             data: dict[str, Any] = pytesseract.image_to_data(
                 image,
@@ -223,6 +230,7 @@ class TesseractEngine:
 
 
 def _installed_ocria_model():
+    """Return the installed OCRia-nano model metadata if complete."""
     try:
         from liteparse import models
     except Exception:
@@ -307,6 +315,7 @@ class LiteParseEngine:
         timeout: int = 120,
         fallback: TesseractEngine | None = None,
     ) -> None:
+        """Configure the LiteParse OCRia-nano engine adapter."""
         self.backend = backend
         self.language = language
         self.timeout = timeout
@@ -324,6 +333,7 @@ class LiteParseEngine:
         )
 
     def _ensure_ready(self) -> None:
+        """Load and verify the LiteParse OCRia-nano parser."""
         if self._checked:
             return
 
@@ -367,6 +377,7 @@ class LiteParseEngine:
 
     @property
     def version(self) -> str:
+        """Return the installed OCRia-nano model version string."""
         self._ensure_ready()
         return self._version
 
@@ -390,6 +401,7 @@ class LiteParseEngine:
         image: np.ndarray,
         display_image: np.ndarray | None,
     ) -> PageOcr:
+        """Run OCRia-nano on one page image and collect word boxes."""
         self._ensure_ready()
         if self._parser is None:
             raise OcrUnavailableError("OCRia-nano is not ready.")
@@ -491,12 +503,14 @@ class HybridEngine:
         confidence_threshold: float = 0.93,
         min_words: int = 3,
     ) -> None:
+        """Configure a Tesseract-first engine with OCRia-nano fallback."""
         self.fast = fast
         self.accurate = accurate
         self.confidence_threshold = max(0.0, min(1.0, confidence_threshold))
         self.min_words = max(1, min_words)
 
     def _is_confident(self, result: PageOcr) -> bool:
+        """Return True when the fast OCR result meets confidence thresholds."""
         return (
             result.word_count >= self.min_words
             and result.confidence >= self.confidence_threshold
@@ -508,6 +522,7 @@ class HybridEngine:
         image: np.ndarray,
         display_image: np.ndarray | None = None,
     ) -> PageOcr:
+        """Read a page with Tesseract and fall back to OCRia-nano if uncertain."""
         fast_result: PageOcr | None = None
         try:
             fast_result = self.fast.extract_page(image, display_image)

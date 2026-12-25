@@ -54,6 +54,7 @@ def check_training_readiness(
     min_samples: int = MIN_LABELLED_SAMPLES,
     min_unknown: int = MIN_UNKNOWN_SAMPLES,
 ) -> TrainingReadiness:
+    """Check whether verified label counts meet the thresholds required for training."""
     support = support_counts(
         labels,
         min_samples=min_samples,
@@ -79,6 +80,7 @@ class ProbabilityPipeline(Protocol):
     classes_: Sequence[str]
 
     def predict_proba(self, texts: Sequence[str]) -> Sequence[Sequence[float]]:
+        """Return per-class probability vectors for each input text."""
         ...
 
 
@@ -96,6 +98,7 @@ class ClassifierBundle:
         text: str,
         threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
     ) -> DocumentType:
+        """Predict a document type from text, returning unknown below the confidence threshold."""
         probabilities = self.pipeline.predict_proba([text])[0]
         classes = [str(label) for label in self.pipeline.classes_]
         if len(probabilities) != len(classes):
@@ -115,6 +118,7 @@ class ClassifierBundle:
 
 
 def _require_sklearn() -> Any:
+    """Lazily import and return required scikit-learn classes and metric helpers."""
     try:
         from sklearn.feature_extraction.text import TfidfVectorizer
         from sklearn.linear_model import LogisticRegression
@@ -233,6 +237,7 @@ def train_classifier(
 
 
 def save_classifier(bundle: ClassifierBundle, path: str | Path) -> Path:
+    """Serialise a trained classifier bundle to disk using joblib."""
     try:
         import joblib
     except ImportError as exc:  # pragma: no cover - optional dependency
@@ -247,6 +252,7 @@ def save_classifier(bundle: ClassifierBundle, path: str | Path) -> Path:
 
 
 def load_classifier(path: str | Path) -> ClassifierBundle:
+    """Load and validate a serialised classifier bundle from disk using joblib."""
     try:
         import joblib
     except ImportError as exc:  # pragma: no cover - optional dependency

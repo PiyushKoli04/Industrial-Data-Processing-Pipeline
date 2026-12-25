@@ -87,6 +87,7 @@ class OfflineAdapter:
     name = "offline"
 
     def __init__(self, config: Mapping[str, Any] | None = None) -> None:
+        """Initialize the offline adapter with optional configuration overrides."""
         self.config: dict[str, Any] = dict(config or {})
 
     # -- ProcessingAdapter -------------------------------------------------
@@ -97,6 +98,7 @@ class OfflineAdapter:
         *,
         job_id: str | None = None,
     ) -> DocumentResult:
+        """Process a document locally and return its DocumentResult."""
         return self.process_document(
             file_bytes,
             file_name,
@@ -104,6 +106,7 @@ class OfflineAdapter:
         ).result
 
     def health(self) -> AdapterHealth:
+        """Report that local document processing is available."""
         return AdapterHealth(ok=True, detail="Document processing is ready.")
 
     # -- Local entry point -------------------------------------------------

@@ -8,6 +8,7 @@ from .output_schema import OutputSchema
 
 
 def _validate_bbox(value: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    """Validate that a bounding box has non-negative, ordered coordinates."""
     x0, y0, x1, y1 = value
     if x0 < 0 or y0 < 0:
         raise ValueError("bounding box coordinates cannot be negative")
@@ -108,6 +109,7 @@ class DocumentResult(BaseModel):
     @field_validator("pages")
     @classmethod
     def _unique_page_numbers(cls, pages: list[PageResult]) -> list[PageResult]:
+        """Ensure every page in the result has a distinct page number."""
         numbers = [page.page_number for page in pages]
         if len(numbers) != len(set(numbers)):
             raise ValueError("page numbers must be unique")

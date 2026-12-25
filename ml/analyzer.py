@@ -78,6 +78,7 @@ def _combine_status(
     statuses: Sequence[str],
     predictions: Sequence[ModelPagePrediction],
 ) -> str:
+    """Combine per-model or per-page statuses into a single overall status."""
     if any(status == "fine_tuned" for status in statuses):
         return "fine_tuned"
     if any(status == "error" for status in statuses):
@@ -109,6 +110,7 @@ class DocumentAnalyzer:
         max_concurrency: int = 1,
         settings: MLSettings | None = None,
     ) -> None:
+        """Initialize the analyzer with classifiers, schemas, and thresholds."""
         self.layoutlmv3 = layoutlmv3
         self.bert = bert
         self.label_config = label_config or (
@@ -136,6 +138,7 @@ class DocumentAnalyzer:
         classifier: PageClassifier | None,
         page: PageResult,
     ) -> ModelPagePrediction:
+        """Run one classifier on a page and return an error prediction on failure."""
         if classifier is None:
             return ModelPagePrediction(
                 label=None,
@@ -181,6 +184,7 @@ class DocumentAnalyzer:
         self,
         pages: Sequence[PageResult],
     ) -> tuple[str, float, str]:
+        """Classify pages with the rules engine and map the result to a canonical label."""
         rules = classify_pages(
             pages,
             confidence_threshold=self.rules_confidence_threshold,
@@ -196,6 +200,7 @@ class DocumentAnalyzer:
         self,
         pages: Sequence[PageResult],
     ) -> tuple[ClassificationPrediction, str]:
+        """Combine LayoutLMv3, BERT, and rules fallback into a document classification."""
         started = time.perf_counter()
         layout_predictions: list[ModelPagePrediction] = []
         bert_predictions: list[ModelPagePrediction] = []
@@ -300,6 +305,7 @@ class DocumentAnalyzer:
         return classification, document_type
 
     def analyze(self, result: DocumentResult) -> DocumentAnalysis:
+        """Analyze an OCR result for document type, missing fields, and safe corrections."""
         from .errors import InvalidOcrError
 
         if not result.pages:

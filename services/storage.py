@@ -50,6 +50,7 @@ def safe_join(base: Path, *parts: str) -> Path:
 
 
 def safe_job_dir(base: Path, job_id: str) -> Path:
+    """Return a validated per-job directory path inside base."""
     if not JOB_ID_PATTERN.fullmatch(job_id or ""):
         raise UnsafePathError("invalid job id")
     return safe_join(base, job_id)

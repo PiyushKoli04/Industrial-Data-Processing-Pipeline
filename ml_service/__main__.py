@@ -9,6 +9,7 @@ from ml_service.app import create_ml_app
 
 
 def main() -> None:
+    """Start the ML analysis FastAPI service with Uvicorn."""
     settings = load_ml_settings()
     application = create_ml_app(settings)
     uvicorn.run(

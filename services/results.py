@@ -11,6 +11,7 @@ from services.storage import UnsafePathError, safe_join
 
 
 def result_file(data_dir: str | Path, job: dict[str, Any]) -> Path | None:
+    """Return the path to a job's result JSON file if it exists safely."""
     result_path = job.get("result_path")
     if not result_path:
         return None
@@ -22,6 +23,7 @@ def result_file(data_dir: str | Path, job: dict[str, Any]) -> Path | None:
 
 
 def load_result(data_dir: str | Path, job: dict[str, Any]) -> DocumentResult | None:
+    """Load and validate a job's stored DocumentResult, or return None."""
     path = result_file(data_dir, job)
     if path is None:
         return None
@@ -33,6 +35,7 @@ def load_result(data_dir: str | Path, job: dict[str, Any]) -> DocumentResult | N
 
 
 def write_result(data_dir: str | Path, job: dict[str, Any], result: DocumentResult) -> Path:
+    """Atomically write a job's DocumentResult JSON to disk."""
     result_path = job.get("result_path")
     if not result_path:
         raise ValueError("job has no result path")

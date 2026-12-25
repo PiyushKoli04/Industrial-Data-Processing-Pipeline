@@ -43,11 +43,13 @@ MAX_DETAIL_CHARS = 300
 
 
 def _clean_detail(value: Any) -> str:
+    """Collapse whitespace and truncate a remote error detail string."""
     text = " ".join(str(value or "").split())
     return text[:MAX_DETAIL_CHARS]
 
 
 def _remote_detail(response: httpx.Response) -> str:
+    """Extract a concise, sanitized error detail from a remote JSON response."""
     try:
         payload = response.json()
     except ValueError:
@@ -73,6 +75,7 @@ def remote_host(base_url: str) -> str:
 
 
 def remote_configured(base_url: str, token: str) -> tuple[bool, str]:
+    """Validate the remote service URL and token, returning (ok, reason)."""
     url = str(base_url or "").strip()
     secret = str(token or "").strip()
     if not url:
@@ -106,6 +109,7 @@ class RemoteAdapter:
         verify: bool = True,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        """Validate settings and configure the HTTP remote processing adapter."""
         configured, reason = remote_configured(base_url, token)
         if not configured:
             raise AdapterConfigurationError(reason)
@@ -131,6 +135,7 @@ class RemoteAdapter:
         *,
         job_id: str | None = None,
     ) -> DocumentResult:
+        """Upload a document to the remote service and validate its DocumentResult."""
         if not isinstance(file_bytes, (bytes, bytearray)) or not file_bytes:
             raise AdapterValidationError("The uploaded file is empty.")
 
@@ -205,6 +210,7 @@ class RemoteAdapter:
         return result
 
     def health(self) -> AdapterHealth:
+        """Check remote service reachability, auth, and latency."""
         started = time.monotonic()
         try:
             with self._client(self.health_timeout) as client:
@@ -254,6 +260,7 @@ class RemoteAdapter:
 
     # -- Internals ---------------------------------------------------------
     def _client(self, timeout: float) -> httpx.Client:
+        """Create an httpx client configured with timeouts and TLS verification."""
         return httpx.Client(
             timeout=httpx.Timeout(timeout, connect=self.connect_timeout),
             verify=self.verify,
@@ -263,10 +270,12 @@ class RemoteAdapter:
 
     @staticmethod
     def _elapsed_ms(started: float) -> int:
+        """Return elapsed time in whole milliseconds since ``started``."""
         return max(0, round((time.monotonic() - started) * 1000))
 
     @staticmethod
     def _raise_for_status(response: httpx.Response) -> None:
+        """Map non-2xx remote HTTP responses to adapter error subclasses."""
         status = response.status_code
         if 200 <= status < 300:
             return

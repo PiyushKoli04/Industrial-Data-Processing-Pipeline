@@ -33,6 +33,7 @@ class AdapterError(Exception):
     fallback_allowed = True
 
     def __init__(self, message: str, *, detail: str | None = None) -> None:
+        """Initialize the error with a user-safe message and optional detail."""
         super().__init__(message)
         self.detail = detail
 

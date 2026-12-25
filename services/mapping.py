@@ -26,10 +26,12 @@ class MappedRecord:
 
 
 def _normalise_header(value: str) -> str:
+    """Lowercase and collapse whitespace in a table header name."""
     return " ".join((value or "").strip().lower().split())
 
 
 def _field_lookup(result: DocumentResult) -> dict[str, list[tuple[PageResult, Any]]]:
+    """Index extracted fields by field key across all pages."""
     lookup: dict[str, list[tuple[PageResult, Any]]] = {}
     for page in result.pages:
         for field_value in page.fields:
@@ -38,12 +40,14 @@ def _field_lookup(result: DocumentResult) -> dict[str, list[tuple[PageResult, An
 
 
 def _table_by_id(page: PageResult, table_id: str | None) -> Table | None:
+    """Return the table matching table_id on a page, or None."""
     if not table_id:
         return None
     return next((table for table in page.tables if table.table_id == table_id), None)
 
 
 def _table_row_cells(table: Table, row_index: int) -> dict[str, Any]:
+    """Map normalised table headers to cell objects for a single row index."""
     if row_index < 0 or row_index >= len(table.rows):
         return {}
     row = table.rows[row_index]
@@ -55,6 +59,7 @@ def _table_row_cells(table: Table, row_index: int) -> dict[str, Any]:
 
 
 def _table_header_for_column(table: Table, header: str) -> int | None:
+    """Return the index of the first table header matching header after normalisation."""
     wanted = _normalise_header(header)
     for index, candidate in enumerate(table.headers):
         if _normalise_header(candidate) == wanted:
@@ -63,6 +68,7 @@ def _table_header_for_column(table: Table, header: str) -> int | None:
 
 
 def _join_table_values(values: list[str]) -> str | None:
+    """Deduplicate non-empty cell values and join them with ' | '."""
     cleaned = []
     for value in values:
         text = (value or "").strip()
@@ -80,6 +86,7 @@ def _build_cell(
     table_row: dict[str, Any] | None = None,
     table_missing: bool = False,
 ) -> MappedCell:
+    """Resolve one output schema column into a MappedCell for a record."""
     if column.key == "source_file":
         return MappedCell(value=result.file_name, raw_value=result.file_name, confidence=1.0)
     if column.key == "source_page":
@@ -161,6 +168,7 @@ def _document_records(
     result: DocumentResult,
     schema: OutputSchema,
 ) -> dict[str, list[MappedRecord]]:
+    """Build a single summary row per document-mode sheet, joining multi-row table values."""
     fields = _field_lookup(result)
     output: dict[str, list[MappedRecord]] = {}
     all_tables = [table for page in result.pages for table in page.tables]

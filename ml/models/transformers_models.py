@@ -31,6 +31,7 @@ MAX_TOKEN_WARNING = "The page exceeded the model token limit and was truncated."
 
 
 def _resolve_device(requested: str) -> Any:
+    """Pick the PyTorch device for inference from auto, cpu, or cuda."""
     import torch
 
     if requested == "cpu":
@@ -48,6 +49,7 @@ def _normalise_boxes(
     page: PageResult,
     words: Sequence[Word] | None = None,
 ) -> list[list[int]]:
+    """Scale word bounding boxes into LayoutLMv3's 0 to 1000 coordinate space."""
     width = max(1.0, float(page.width))
     height = max(1.0, float(page.height))
     boxes: list[list[int]] = []
@@ -69,6 +71,7 @@ def _best_label(
     labels: dict[int, str],
     model_name: str,
 ) -> tuple[str, float]:
+    """Select the highest-probability label and score from model outputs."""
     if not probabilities:
         raise ModelInferenceError(f"{model_name} returned no class scores.")
     index = max(range(len(probabilities)), key=probabilities.__getitem__)
@@ -95,6 +98,7 @@ class _TransformerPageClassifier:
         device: str = "auto",
         max_tokens: int = 512,
     ) -> None:
+        """Configure a lazy-loaded transformer classifier wrapper."""
         self.checkpoint = checkpoint.strip()
         self.base_model = base_model
         self.label_config = label_config
@@ -110,6 +114,7 @@ class _TransformerPageClassifier:
         self._lock = threading.Lock()
 
     def _load(self) -> None:
+        """Load the model, tokenizer or processor, and validated label map on demand."""
         if self._model is not None:
             return
         if not self.checkpoint:
@@ -173,24 +178,29 @@ class _TransformerPageClassifier:
         )
 
     def load(self) -> None:
+        """Thread-safely trigger loading of the configured checkpoint."""
         with self._lock:
             self._load()
 
     def _predict(self, page: PageResult) -> tuple[Any, bool]:
+        """Prepare model inputs for a page and report whether tokens were truncated."""
         raise NotImplementedError
 
     def _forward(self, inputs: Any) -> Any:
+        """Run a no-grad forward pass on prepared model inputs."""
         import torch
 
         with torch.no_grad():
             return self._model(**inputs)
 
     def _probabilities(self, outputs: Any) -> list[float]:
+        """Convert model logits into a list of softmax class probabilities."""
         import torch
 
         return torch.softmax(outputs.logits, dim=-1)[0].tolist()
 
     def predict_page(self, page: PageResult) -> ModelPagePrediction:
+        """Predict the canonical document label and confidence for one page."""
         if not self.checkpoint:
             return ModelPagePrediction(
                 label=None,
@@ -232,6 +242,7 @@ class LayoutLmv3Classifier(_TransformerPageClassifier):
     name = "layoutlmv3"
 
     def _predict(self, page: PageResult) -> tuple[dict[str, Any], bool]:
+        """Encode OCR words and normalized bounding boxes for LayoutLMv3."""
         ocr_words: list[Word] = [
             word for word in page.words if word.text.strip()
         ]
@@ -255,6 +266,7 @@ class LayoutLmv3Classifier(_TransformerPageClassifier):
         return inputs, truncated
 
     def _would_truncate(self, words: list[str]) -> bool:
+        """Check whether tokenizing the words exceeds the model token limit."""
         # Padding to max_length means the encoded tensor length cannot tell us
         # whether tokens were dropped, so count tokens before truncation.
         try:
@@ -274,6 +286,7 @@ class BertClassifier(_TransformerPageClassifier):
     name = "bert"
 
     def _predict(self, page: PageResult) -> tuple[dict[str, Any], bool]:
+        """Tokenize page OCR text into BERT input tensors."""
         text = page.text.strip()
         if not text:
             text = " ".join(word.text for word in page.words)

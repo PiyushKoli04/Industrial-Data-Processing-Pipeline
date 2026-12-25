@@ -21,6 +21,7 @@ FIELD_KEY_PATTERN = re.compile(r"^[a-z0-9_]+$")
 
 
 def _normalise_key(value: str) -> str:
+    """Convert a string into a lowercase underscore-separated key."""
     return re.sub(r"[^a-z0-9]+", "_", str(value).strip().lower()).strip("_")
 
 
@@ -39,6 +40,7 @@ class FieldSpec:
     )
 
     def matches_key(self, key: str) -> bool:
+        """Return True if the given key matches this field's key or any alias."""
         return key == self.key or key in self.aliases
 
 
@@ -49,6 +51,7 @@ class DocumentFieldSchema:
 
 
 def _compile_pattern(pattern: str, key: str) -> re.Pattern[str]:
+    """Compile a case-insensitive regex pattern for a field or raise FieldSchemaError."""
     try:
         return re.compile(pattern, re.IGNORECASE)
     except re.error as exc:
@@ -58,6 +61,7 @@ def _compile_pattern(pattern: str, key: str) -> re.Pattern[str]:
 
 
 def _parse_field(payload: object, document_type: str) -> FieldSpec:
+    """Validate and parse a single field definition from schema JSON."""
     if not isinstance(payload, dict):
         raise FieldSchemaError(
             f"Every field in '{document_type}' must be a JSON object."
@@ -118,6 +122,7 @@ def _parse_field(payload: object, document_type: str) -> FieldSpec:
 
 
 def _parse_schema(document_type: str, payload: object) -> DocumentFieldSchema:
+    """Validate and parse the field list for one document type."""
     if not isinstance(payload, dict):
         raise FieldSchemaError(
             f"Document type '{document_type}' must contain a JSON object."
@@ -189,4 +194,5 @@ def schema_for(
     document_type: str,
     schemas: dict[str, DocumentFieldSchema],
 ) -> DocumentFieldSchema | None:
+    """Return the field schema for a document type, if one is defined."""
     return schemas.get(document_type)

@@ -63,25 +63,30 @@ class SchemaSuggester(Protocol):
 
 
 def _now() -> str:
+    """Return the current local timestamp in ISO format."""
     return datetime.now().isoformat(timespec="seconds")
 
 
 def _truncate(value: Any, limit: int) -> str:
+    """Collapse whitespace and truncate a value to the given length."""
     text = " ".join(str(value or "").split())
     return text[:limit]
 
 
 def _normalise_header(value: str) -> str:
+    """Lowercase and collapse whitespace in a table header."""
     return " ".join((value or "").strip().lower().split())
 
 
 def _as_bool(value: Any) -> bool:
+    """Convert a config value to a boolean."""
     if isinstance(value, bool):
         return value
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _requested_source(value: Any) -> str:
+    """Validate and normalize the configured schema suggester source."""
     source = str(value or "rules").strip().lower()
     if source not in SUGGESTER_SOURCES:
         raise SuggestionUnavailable(
@@ -175,6 +180,7 @@ class RuleBasedSchemaSuggester:
     name = "rules"
 
     def suggest(self, result: DocumentResult) -> OutputSchema | None:
+        """Generate a schema using the deterministic rules builder."""
         try:
             return suggest_schema(result)
         except Exception as exc:  # noqa: BLE001 - a bad result must not fail a job
@@ -196,6 +202,7 @@ class OpenAICompatibleClient:
         timeout: float = 45.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        """Configure the OpenAI-compatible chat-completions client."""
         self.base_url = base_url.strip()
         self.model = model.strip()
         self.api_key = api_key.strip()
@@ -204,12 +211,14 @@ class OpenAICompatibleClient:
 
     @property
     def endpoint(self) -> str:
+        """Return the full chat completions endpoint URL."""
         base = self.base_url.rstrip("/")
         if base.endswith("/chat/completions"):
             return base
         return f"{base}/chat/completions"
 
     def complete_json(self, system_prompt: str, user_prompt: str) -> str:
+        """Send a JSON-mode chat completion request and return its content."""
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
@@ -255,6 +264,7 @@ class OpenAICompatibleClient:
 
 
 def _strip_code_fence(raw: str) -> str:
+    """Remove surrounding markdown code fences from a model response."""
     text = raw.strip()
     if not text.startswith("```"):
         return text
@@ -267,6 +277,7 @@ def _strip_code_fence(raw: str) -> str:
 
 
 def _validation_message(exc: ValidationError) -> str:
+    """Format the first few Pydantic validation errors into a short message."""
     details: list[str] = []
     for error in exc.errors()[:5]:
         location = ".".join(str(part) for part in error.get("loc", ()))
@@ -364,6 +375,7 @@ def parse_suggested_schema(raw: str, result: DocumentResult) -> OutputSchema:
 
 
 def _system_prompt() -> str:
+    """Return the system prompt instructing the model to emit schema JSON."""
     return (
         "You design an Excel output schema for data extracted from one document. "
         "Return exactly one JSON object and no markdown. The object must have "
@@ -383,6 +395,7 @@ def _system_prompt() -> str:
 
 
 def build_prompt(summary: SchemaSummary) -> tuple[str, str]:
+    """Build the system and user prompt pair for a schema summary."""
     summary_json = json.dumps(
         summary.model_dump(mode="json"), ensure_ascii=False, indent=2
     )
@@ -405,17 +418,21 @@ class _HttpSchemaSuggester:
         *,
         include_text: bool = False,
     ) -> None:
+        """Store the HTTP client and text-inclusion flag for suggestions."""
         self.client = client
         self.include_text = include_text
 
     @property
     def model(self) -> str:
+        """Return the configured model name."""
         return self.client.model
 
     def complete_json(self, system_prompt: str, user_prompt: str) -> str:
+        """Delegate a JSON completion request to the underlying client."""
         return self.client.complete_json(system_prompt, user_prompt)
 
     def suggest(self, result: DocumentResult) -> OutputSchema | None:
+        """Request, parse, and validate a schema suggestion from the model."""
         summary = build_schema_summary(result, include_text=self.include_text)
         system_prompt, user_prompt = build_prompt(summary)
         raw = self.client.complete_json(system_prompt, user_prompt)
@@ -484,6 +501,7 @@ def select_suggester(
 
 
 def canonical_schema(schema: OutputSchema | None) -> str | None:
+    """Return a canonical JSON string representation of a schema, or None."""
     if schema is None:
         return None
     return json.dumps(

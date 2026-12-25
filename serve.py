@@ -23,6 +23,7 @@ recover_jobs(app)
 
 
 def main() -> None:
+    """Start the Waitress WSGI server on 0.0.0.0 with the configured port."""
     port = int(os.environ.get("PORT", "5000"))
     threads = max(2, int(os.environ.get("WEB_THREADS", "4")))
     serve(

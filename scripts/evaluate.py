@@ -62,6 +62,7 @@ def _process_document(
     settings: Any,
     engine: Any,
 ) -> list[PageResult]:
+    """Validate, ingest, OCR, and extract fields and tables from one document."""
     extension = path.suffix.lower().lstrip(".")
     validate_document_file(
         path,
@@ -100,6 +101,7 @@ def _process_document(
 
 
 def _actual_fields(pages: list[PageResult]) -> dict[str, Any]:
+    """Flatten extracted fields across pages, keeping the first value per key."""
     values: dict[str, Any] = {}
     for page in pages:
         for field in page.fields:
@@ -108,6 +110,7 @@ def _actual_fields(pages: list[PageResult]) -> dict[str, Any]:
 
 
 def _actual_tables(pages: list[PageResult]) -> list[dict[str, Any]]:
+    """Serialize extracted tables across all pages into header and row dictionaries."""
     return [
         {
             "headers": list(table.headers),
@@ -119,6 +122,7 @@ def _actual_tables(pages: list[PageResult]) -> list[dict[str, Any]]:
 
 
 def _actual_text(pages: list[PageResult]) -> str:
+    """Join extracted page text into a single newline-separated string."""
     return "\n".join(page.text for page in pages)
 
 
@@ -127,6 +131,7 @@ def _subset_metrics(
     values: list[Any],
     metric_function: Any,
 ) -> dict[str, Any]:
+    """Compute a metric function separately for each content document type."""
     result: dict[str, Any] = {}
     for document_type in CONTENT_DOCUMENT_TYPES:
         indexes = [
@@ -146,10 +151,12 @@ def _subset_metrics(
 def _format_number(
     value: float | None, digits: int = 3, missing: str = "not evaluated"
 ) -> str:
+    """Format an optional float to fixed decimals or return the missing placeholder."""
     return missing if value is None else f"{value:.{digits}f}"
 
 
 def _print_classification(report: dict[str, Any]) -> None:
+    """Print summary and per-class classification metrics for the rules baseline."""
     print("\nClassification (rules baseline)")
     print(
         f"  documents: {report['total']} "
@@ -195,6 +202,7 @@ def _print_classification(report: dict[str, Any]) -> None:
 
 
 def _print_metrics(title: str, values: dict[str, Any], target: str) -> None:
+    """Print overall and per-type accuracy metrics alongside a target description."""
     print(f"\n{title}")
     print(f"  overall: {_format_number(values['overall']['accuracy'])}")
     for document_type in CONTENT_DOCUMENT_TYPES:
@@ -216,6 +224,7 @@ def _criteria(
     support: Any,
     field_report: dict[str, Any],
 ) -> dict[str, Any]:
+    """Evaluate Phase 3 exit criteria from classification, support, and field metrics."""
     content_metrics = [
         metric for metric in classification["per_class"] if metric["label"] in CONTENT_DOCUMENT_TYPES
     ]
@@ -280,6 +289,7 @@ def _criteria(
 
 
 def _print_criteria(criteria: dict[str, Any]) -> None:
+    """Print the pass/fail/pending summary of Phase 3 exit criteria."""
     print("\nPhase 3 exit criteria")
     labels = {
         True: "[MET    ]",
@@ -302,6 +312,7 @@ def _print_criteria(criteria: dict[str, Any]) -> None:
 
 
 def _print_suggestions(report: dict[str, Any], requested: str) -> None:
+    """Print Phase 4 schema suggestion validity, acceptance, and precision/recall metrics."""
     print("\nPhase 4 schema suggestion acceptance")
     print(f"  requested suggester: {requested}")
     print(
@@ -339,6 +350,7 @@ def _print_suggestions(report: dict[str, Any], requested: str) -> None:
 
 
 def _suggestion_criteria(report: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate the Phase 4 schema suggestion acceptance target."""
     if report["evaluated"] == 0:
         return {
             "target": 0.70,
@@ -366,6 +378,7 @@ def _suggestion_criteria(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the Phase 3/4 evaluation harness and write the JSON report."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--labels", type=Path, default=DEFAULT_LABELS)
     parser.add_argument(

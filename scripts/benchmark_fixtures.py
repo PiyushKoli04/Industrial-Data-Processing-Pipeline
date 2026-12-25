@@ -69,6 +69,7 @@ def fallback_schema() -> OutputSchema:
 
 
 def run() -> int:
+    """Process all synthetic fixtures end to end and return a process exit code."""
     settings = load_settings()
     binary = find_tesseract(settings.tesseract_cmd)
     engine = get_engine(

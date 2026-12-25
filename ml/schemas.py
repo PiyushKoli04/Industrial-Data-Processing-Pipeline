@@ -27,6 +27,7 @@ ScalarValue = str | int | float | bool | None
 
 
 def _validate_label(value: str | None) -> str | None:
+    """Validate that a non-None label belongs to the canonical taxonomy."""
     if value is None:
         return None
     from .taxonomy import CANONICAL_LABELS
@@ -50,6 +51,7 @@ class PagePrediction(BaseModel):
     @field_validator("layoutlmv3_prediction", "bert_prediction")
     @classmethod
     def _page_label(cls, value: str | None) -> str | None:
+        """Ensure per-page model predictions use canonical labels."""
         return _validate_label(value)
 
 
@@ -75,6 +77,7 @@ class ClassificationPrediction(BaseModel):
     @field_validator("layoutlmv3_prediction", "bert_prediction")
     @classmethod
     def _classification_label(cls, value: str | None) -> str | None:
+        """Ensure document-level model predictions use canonical labels."""
         return _validate_label(value)
 
 
@@ -124,6 +127,7 @@ class DocumentAnalysis(BaseModel):
     @field_validator("document_type")
     @classmethod
     def _document_label(cls, value: str) -> str:
+        """Ensure document_type is present and uses a canonical label."""
         validated = _validate_label(value)
         if validated is None:
             raise ValueError("document_type is required")

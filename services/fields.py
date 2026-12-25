@@ -244,10 +244,12 @@ ROLL_PATTERN = re.compile(
 
 
 def _normalise_token(value: str) -> str:
+    """Lowercase a token and strip leading and trailing punctuation."""
     return re.sub(r"^[^a-z0-9]+|[^a-z0-9]+$", "", value.lower())
 
 
 def _alias_tokens(alias: str) -> tuple[str, ...]:
+    """Split a field alias into normalised non-empty word tokens."""
     return tuple(
         token
         for token in (_normalise_token(part) for part in alias.split())
@@ -263,6 +265,7 @@ _ALIAS_MATCHERS: list[tuple[FieldRule, tuple[str, ...]]] = [
 
 
 def _line_tokens(line: TextLine) -> list[str]:
+    """Return the normalised text token for each word in a line."""
     return [_normalise_token(word.text) for word in line.words]
 
 
@@ -285,6 +288,7 @@ def _match_label(line: TextLine) -> tuple[FieldRule, int, int] | None:
 
 
 def _starts_with_label(line: TextLine) -> bool:
+    """Return True if a line segment starts with a recognised field label."""
     return _match_label(line) is not None
 
 
@@ -306,25 +310,30 @@ def _split_visual_line(line: TextLine) -> list[TextLine]:
 
 
 def _clean_value(text: str) -> str:
+    """Normalise whitespace and strip surrounding delimiter punctuation from a field value."""
     cleaned = " ".join(text.split()).strip()
     return cleaned.strip(":;-–—|")
 
 
 def _clean_pattern_text(text: str) -> str:
+    """Normalise whitespace and strip surrounding punctuation from regex-matched text."""
     return " ".join(text.split()).strip(" .,:;-–—|")
 
 
 def _words_bbox_text(words: Sequence[Word]) -> str:
+    """Join words with spaces and clean surrounding value delimiters."""
     return _clean_value(" ".join(word.text for word in words))
 
 
 def _confidence(words: Sequence[Word]) -> float:
+    """Return the minimum OCR confidence across a sequence of words."""
     if not words:
         return 0.0
     return min(word.confidence for word in words)
 
 
 def _is_connector_word(text: str) -> bool:
+    """Return True if text consists only of non-alphanumeric separator characters."""
     stripped = text.strip()
     return bool(stripped) and not any(
         character.isalnum() or character in "₹$€£¥" for character in stripped
@@ -332,6 +341,7 @@ def _is_connector_word(text: str) -> bool:
 
 
 def _trim_connector_words(words: Sequence[Word]) -> list[Word]:
+    """Strip leading and trailing punctuation-only words from a word sequence."""
     start = 0
     while start < len(words) and _is_connector_word(words[start].text):
         start += 1
@@ -369,6 +379,7 @@ def _value_below_segment(
     rows: Sequence[TextLine],
     segments_by_row: Sequence[Sequence[TextLine]],
 ) -> TextLine | None:
+    """Find the nearest non-label segment horizontally overlapping directly below a label."""
     if row_index >= len(rows):
         return None
     label_row = rows[row_index]
@@ -399,6 +410,7 @@ def _make_field(
     below_label: bool,
     raw_value: str | None = None,
 ) -> FieldValue | None:
+    """Build a normalised FieldValue with confidence and quality flags from matched words."""
     if not value_words:
         return None
     if raw_value is None:
@@ -432,6 +444,7 @@ def _make_field(
 
 
 def _field_quality(field: FieldValue) -> tuple[float, int, int]:
+    """Return a sort key ranking a field candidate by confidence, placement, and parse status."""
     return (
         field.confidence,
         0 if "below_label" in field.flags else 1,
@@ -450,6 +463,7 @@ def _has_word_colon(text: str) -> bool:
 def _trailing_value_allowed(
     rule: FieldRule, label_words: Sequence[Word], trailing: Sequence[Word]
 ) -> bool:
+    """Return False when trailing words look like a heading, prose, or compound label."""
     if not trailing:
         return False
     if any(_has_word_colon(word.text) for word in trailing):
@@ -474,6 +488,7 @@ def _pattern_fields(
     page_number: int,
     threshold: float,
 ) -> None:
+    """Fill missing invoice_no, total, email, and roll_no fields using regex patterns."""
     for line in lines:
         text = line.text
 

@@ -61,6 +61,7 @@ class _Signal:
 
 
 def _phrase_pattern(phrase: str) -> re.Pattern[str]:
+    """Compile a case-insensitive regex matching a phrase on non-alphanumeric boundaries."""
     # A plain \b is unreliable for phrases that end in punctuation (for
     # example "dr."), so use explicit non-alphanumeric boundaries instead.
     return re.compile(
@@ -70,6 +71,7 @@ def _phrase_pattern(phrase: str) -> re.Pattern[str]:
 
 
 def _signals(*items: tuple[str, float]) -> tuple[_Signal, ...]:
+    """Build weighted compiled signal tuples from phrase and weight pairs."""
     return tuple(_Signal(phrase, weight, _phrase_pattern(phrase)) for phrase, weight in items)
 
 
@@ -209,10 +211,12 @@ _KEYWORD_SIGNALS: dict[str, tuple[_Signal, ...]] = {
 
 
 def _normalise_text(text: str) -> str:
+    """Collapse whitespace in text into single spaces."""
     return " ".join((text or "").split())
 
 
 def _top_line(text: str) -> str:
+    """Return the first non-empty normalised line of text."""
     for line in (text or "").splitlines():
         cleaned = _normalise_text(line)
         if cleaned:
@@ -221,6 +225,7 @@ def _top_line(text: str) -> str:
 
 
 def _header_text(headers: Iterable[str]) -> str:
+    """Join table headers into a single lowercased, whitespace-normalised string."""
     return _normalise_text(" ".join(headers)).casefold()
 
 

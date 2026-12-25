@@ -59,6 +59,7 @@ class ExpectedSchemaColumn(BaseModel):
     @field_validator("source")
     @classmethod
     def _source_shape(cls, value: str) -> str:
+        """Validate that a schema column source uses 'field:<key>' or 'table:<header>' format."""
         kind, separator, reference = value.partition(":")
         if not separator or kind not in {"field", "table"} or not reference.strip():
             raise ValueError(
@@ -84,6 +85,7 @@ class DocumentLabel(BaseModel):
     @field_validator("path")
     @classmethod
     def _relative_path(cls, value: str) -> str:
+        """Ensure a label path is relative and does not traverse outside the dataset root."""
         candidate = Path(value)
         if candidate.is_absolute() or candidate.drive:
             raise ValueError("label paths must be relative to the dataset root")
@@ -97,6 +99,7 @@ class DocumentLabel(BaseModel):
         cls,
         value: dict[str, str | int | float | bool | None] | None,
     ) -> dict[str, str | int | float | bool | None] | None:
+        """Validate that field label keys contain only lowercase letters, digits, and underscores."""
         if value is None:
             return None
         for key in value:
@@ -115,13 +118,16 @@ class LabelSupport:
 
     @property
     def total_count(self) -> int:
+        """Return the total number of labelled samples across all document types."""
         return sum(self.total.values())
 
     @property
     def verified_count(self) -> int:
+        """Return the total number of verified samples across all document types."""
         return sum(self.verified.values())
 
     def unsupported(self) -> list[str]:
+        """Return document types whose verified count is below their required threshold."""
         return [
             label
             for label in DOCUMENT_TYPES
@@ -141,6 +147,7 @@ def resolve_dataset_path(path: str, dataset_root: Path) -> Path:
 
 
 def parse_labels(text: str) -> list[DocumentLabel]:
+    """Parse and validate JSON Lines text into a list of unique DocumentLabel records."""
     labels: list[DocumentLabel] = []
     seen: set[str] = set()
     for line_number, raw_line in enumerate(text.splitlines(), start=1):
@@ -170,6 +177,7 @@ def load_labels(
     *,
     require_files: bool = True,
 ) -> list[DocumentLabel]:
+    """Read a JSON Lines label file and verify that referenced paths stay inside dataset_root."""
     path = Path(labels_path)
     if not path.is_file():
         raise LabelError(f"Label file not found: {path}")
@@ -192,6 +200,7 @@ def support_counts(
     min_samples: int = MIN_LABELLED_SAMPLES,
     min_unknown: int = MIN_UNKNOWN_SAMPLES,
 ) -> LabelSupport:
+    """Count total, verified, and required samples per document type."""
     total = {label: 0 for label in DOCUMENT_TYPES}
     verified = {label: 0 for label in DOCUMENT_TYPES}
     required = {
@@ -206,10 +215,12 @@ def support_counts(
 
 
 def dump_label(label: DocumentLabel) -> str:
+    """Serialise one DocumentLabel to a canonical sorted-key JSON string."""
     return json.dumps(label.model_dump(mode="json"), ensure_ascii=False, sort_keys=True)
 
 
 def write_labels(labels_path: Path, labels: list[DocumentLabel]) -> None:
+    """Atomically write labels sorted by path to a JSON Lines file."""
     path = Path(labels_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     ordered = sorted(labels, key=lambda item: item.path)

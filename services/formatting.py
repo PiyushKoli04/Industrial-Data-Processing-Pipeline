@@ -30,6 +30,7 @@ DOCUMENT_TYPE_META: dict[str, dict[str, str]] = {
 
 
 def document_type_meta(label: str | None, confidence: float | None = None) -> dict[str, object]:
+    """Return UI display metadata and rounded confidence percentage for a document type label."""
     key = str(label or "unknown")
     meta = DOCUMENT_TYPE_META.get(
         key, {"label": key.replace("_", " ").title(), "tone": "slate", "icon": "file"}
@@ -48,6 +49,7 @@ def document_type_meta(label: str | None, confidence: float | None = None) -> di
 
 
 def status_meta(status: str) -> dict[str, str]:
+    """Return UI label, tone, and icon metadata for a job status string."""
     return STATUS_META.get(
         status,
         {"label": status.replace("_", " ").title(), "tone": "slate", "icon": "file"},
@@ -55,6 +57,7 @@ def status_meta(status: str) -> dict[str, str]:
 
 
 def format_created(value: str | None) -> str:
+    """Format an ISO timestamp into a human-readable relative date and time string."""
     if not value:
         return "Unknown date"
     try:
@@ -73,16 +76,19 @@ def format_created(value: str | None) -> str:
 
 
 def confidence_label(value: float | None) -> str:
+    """Format a confidence score as a percentage string, or 'No score' if missing."""
     if value is None:
         return "No score"
     return f"{round(float(value) * 100)}% confidence"
 
 
 def processing_mode_label(mode: str | None) -> str:
+    """Return the user-facing label for offline ('Standard') or online ('Connected') mode."""
     return "Connected" if str(mode or "offline").strip().lower() == "online" else "Standard"
 
 
 def job_to_dict(job: dict[str, Any]) -> dict[str, Any]:
+    """Serialise a job database row into a template- and API-ready dictionary."""
     meta = status_meta(job["status"])
     mode = str(job.get("processing_mode") or "offline").strip().lower()
     if mode not in {"offline", "online"}:

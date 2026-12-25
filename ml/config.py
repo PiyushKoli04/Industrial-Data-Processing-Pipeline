@@ -56,12 +56,14 @@ class MLSettings(BaseSettings):
     @field_validator("labels_path", "field_schema_path", mode="after")
     @classmethod
     def _resolve_bundled_path(cls, value: Path) -> Path:
+        """Resolve a relative bundled config path against the project base directory."""
         path = Path(value)
         return path if path.is_absolute() else BASE_DIR / path
 
     @field_validator("verified_db_path", mode="after")
     @classmethod
     def _resolve_db_path(cls, value: Path | None) -> Path | None:
+        """Resolve an optional verified-records database path against the base directory."""
         if value is None:
             return None
         path = Path(value)
@@ -70,6 +72,7 @@ class MLSettings(BaseSettings):
     @field_validator("device")
     @classmethod
     def _validate_device(cls, value: str) -> str:
+        """Normalize and validate the requested inference device name."""
         normalized = value.strip().lower()
         if normalized not in {"auto", "cpu", "cuda"}:
             raise ValueError("device must be one of: auto, cpu, cuda")
@@ -77,4 +80,5 @@ class MLSettings(BaseSettings):
 
 
 def load_ml_settings() -> MLSettings:
+    """Load ML settings from environment variables and the .env file."""
     return MLSettings()

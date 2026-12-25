@@ -14,25 +14,30 @@ class TextLine:
 
     @property
     def text(self) -> str:
+        """Return the line's words joined by single spaces."""
         return " ".join(word.text for word in self.words)
 
     @property
     def bbox(self) -> BBox:
+        """Return the enclosing bounding box covering all words in the line."""
         return union_bbox(word.bbox for word in self.words)
 
     @property
     def confidence(self) -> float:
+        """Return the mean OCR confidence across words in the line."""
         if not self.words:
             return 0.0
         return sum(word.confidence for word in self.words) / len(self.words)
 
     @property
     def height(self) -> float:
+        """Return the vertical height of the line bounding box, clamped to at least 1.0."""
         x0, y0, x1, y1 = self.bbox
         return max(1.0, y1 - y0)
 
 
 def union_bbox(boxes: Iterable[Sequence[float]]) -> BBox:
+    """Return the minimal bounding box enclosing all input boxes."""
     values = list(boxes)
     if not values:
         return (0.0, 0.0, 0.0, 0.0)
@@ -44,11 +49,13 @@ def union_bbox(boxes: Iterable[Sequence[float]]) -> BBox:
 
 
 def bbox_center(bbox: Sequence[float]) -> tuple[float, float]:
+    """Return the (x, y) centre point of a bounding box."""
     x0, y0, x1, y1 = bbox
     return ((float(x0) + float(x1)) / 2.0, (float(y0) + float(y1)) / 2.0)
 
 
 def bbox_intersects(first: Sequence[float], second: Sequence[float]) -> bool:
+    """Return True if two axis-aligned bounding boxes have positive overlap."""
     return not (
         first[2] <= second[0]
         or first[0] >= second[2]
@@ -58,10 +65,12 @@ def bbox_intersects(first: Sequence[float], second: Sequence[float]) -> bool:
 
 
 def point_in_bbox(x: float, y: float, bbox: Sequence[float]) -> bool:
+    """Return True if the point (x, y) lies inside or on the border of bbox."""
     return bbox[0] <= x <= bbox[2] and bbox[1] <= y <= bbox[3]
 
 
 def word_center_in_bbox(word: Word, bbox: Sequence[float]) -> bool:
+    """Return True if a word's centre point falls inside the given bounding box."""
     center_x, center_y = bbox_center(word.bbox)
     return point_in_bbox(center_x, center_y, bbox)
 
@@ -120,6 +129,7 @@ def group_lines(words: Sequence[Word], tolerance: float = 0.55) -> list[TextLine
 
 
 def is_inside_any(bbox: Sequence[float], regions: Sequence[Sequence[float]]) -> bool:
+    """Return True if the centre of bbox falls inside any region."""
     x0, y0, x1, y1 = bbox
     center_x = (float(x0) + float(x1)) / 2.0
     center_y = (float(y0) + float(y1)) / 2.0
@@ -129,6 +139,7 @@ def is_inside_any(bbox: Sequence[float], regions: Sequence[Sequence[float]]) -> 
 def words_outside_regions(
     words: Sequence[Word], regions: Sequence[Sequence[float]]
 ) -> list[Word]:
+    """Filter out words whose centres lie inside any excluded region."""
     if not regions:
         return list(words)
     return [word for word in words if not is_inside_any(word.bbox, regions)]

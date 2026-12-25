@@ -18,11 +18,13 @@ FIELD_TYPES = {"text", "integer", "decimal", "date", "boolean"}
 
 
 def _slug(value: str, fallback: str = "column") -> str:
+    """Normalize a string into a lowercase underscore-separated key."""
     cleaned = re.sub(r"[^a-z0-9]+", "_", (value or "").lower()).strip("_")
     return cleaned[:64].strip("_") or fallback
 
 
 def _unique_key(base: str, used: set[str]) -> str:
+    """Return a unique column key by appending a numeric suffix if needed."""
     candidate = base[:64]
     counter = 2
     while candidate in used:
@@ -34,6 +36,7 @@ def _unique_key(base: str, used: set[str]) -> str:
 
 
 def _unique_header(base: str, used: set[str]) -> str:
+    """Return a unique column header by appending a counter if needed."""
     candidate = base[:100]
     counter = 2
     while candidate.strip().lower() in used:
@@ -45,6 +48,7 @@ def _unique_header(base: str, used: set[str]) -> str:
 
 
 def _source_columns() -> list[ColumnSpec]:
+    """Return the standard source_file and source_page columns."""
     return [
         ColumnSpec(
             key="source_file",
@@ -76,6 +80,7 @@ IDENTIFIER_KEYS = {
 
 
 def _is_identifier_header(key: str) -> bool:
+    """Return True when a column key represents an identifier."""
     return (
         key in {"source_file", "source_page"}
         or key in IDENTIFIER_KEYS
@@ -84,6 +89,7 @@ def _is_identifier_header(key: str) -> bool:
 
 
 def _infer_table_type(header: str, values: list[str]) -> str:
+    """Infer the column data type from its header and sample cell values."""
     key = _slug(header)
     if _is_identifier_header(key):
         return "text"
@@ -119,6 +125,7 @@ def _infer_table_type(header: str, values: list[str]) -> str:
 
 
 def _table_groups(result: DocumentResult) -> "OrderedDict[tuple[str, tuple[str, ...]], dict[str, Any]]":
+    """Group extracted tables by id and header signature across pages."""
     groups: "OrderedDict[tuple[str, tuple[str, ...]], dict[str, Any]]" = OrderedDict()
     for page in result.pages:
         for table in page.tables:
@@ -237,6 +244,7 @@ def _score_table(
 
 
 def _field_has_value(field_value: Any) -> bool:
+    """Return True if a field contains a non-empty value or raw text."""
     value = field_value.value
     if value is not None and not (isinstance(value, str) and not value.strip()):
         return True
@@ -244,6 +252,7 @@ def _field_has_value(field_value: Any) -> bool:
 
 
 def _field_groups(result: DocumentResult) -> OrderedDict[str, dict[str, Any]]:
+    """Collect unique extracted fields with their label, type, and presence."""
     field_index: OrderedDict[str, dict[str, Any]] = OrderedDict()
     for page in result.pages:
         for field_value in page.fields:
@@ -266,6 +275,7 @@ def _field_groups(result: DocumentResult) -> OrderedDict[str, dict[str, Any]]:
 def _table_sheet_name(
     table: Table, used_names: set[str], counter: int
 ) -> str:
+    """Build a unique Excel sheet name for a table."""
     numeric = re.sub(r"\D", "", table.table_id or "")
     base = f"Table {numeric or counter}"
     candidate = base[:31]
@@ -281,6 +291,7 @@ def _table_sheet_name(
 def _sheet_from_fields(
     field_index: OrderedDict[str, dict[str, Any]],
 ) -> SheetSpec | None:
+    """Create a document-mode sheet specification from extracted fields."""
     if not field_index:
         return None
     valued = OrderedDict(
@@ -317,6 +328,7 @@ def _sheet_from_table(
     name: str,
     indices: list[int] | None = None,
 ) -> SheetSpec:
+    """Create a page-mode sheet specification from a table group."""
     used_keys: set[str] = {"source_file", "source_page"}
     used_headers: set[str] = {"source file", "source page"}
     columns = _source_columns()

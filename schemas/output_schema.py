@@ -22,6 +22,7 @@ class ColumnSource(BaseModel):
 
     @model_validator(mode="after")
     def _validate_source(self) -> "ColumnSource":
+        """Ensure required locator fields are provided for the chosen source kind."""
         if self.kind == "field" and not self.field_key:
             raise ValueError("field source requires field_key")
         if self.kind == "table_column" and (not self.table_id or not self.header):
@@ -55,6 +56,7 @@ class SheetSpec(BaseModel):
     @field_validator("name")
     @classmethod
     def _clean_name(cls, value: str) -> str:
+        """Trim the sheet name and reject blank or Excel-unsupported characters."""
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("sheet name cannot be blank")
@@ -64,6 +66,7 @@ class SheetSpec(BaseModel):
 
     @model_validator(mode="after")
     def _unique_columns(self) -> "SheetSpec":
+        """Ensure column keys and case-insensitive headers are unique in the sheet."""
         keys = [column.key for column in self.columns]
         headers = [column.header.strip().lower() for column in self.columns]
         if len(keys) != len(set(keys)):
@@ -83,6 +86,7 @@ class OutputSchema(BaseModel):
 
     @model_validator(mode="after")
     def _unique_sheets(self) -> "OutputSchema":
+        """Ensure sheet names are unique ignoring case."""
         names = [sheet.name.strip().lower() for sheet in self.sheets]
         if len(names) != len(set(names)):
             raise ValueError("sheet names must be unique")

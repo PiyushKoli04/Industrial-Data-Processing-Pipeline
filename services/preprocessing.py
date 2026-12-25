@@ -18,14 +18,17 @@ class PreprocessedPage:
 
     @property
     def width(self) -> int:
+        """Return the width of the working image in pixels."""
         return int(self.working.shape[1])
 
     @property
     def height(self) -> int:
+        """Return the height of the working image in pixels."""
         return int(self.working.shape[0])
 
 
 def _to_gray(image: np.ndarray) -> np.ndarray:
+    """Convert a color image to grayscale if needed."""
     if image.ndim == 2:
         return image
     if image.shape[2] == 4:
@@ -163,10 +166,12 @@ def image_to_rgb(image: np.ndarray) -> np.ndarray:
 
 
 def image_mode(image: np.ndarray) -> str:
+    """Return the Pillow mode string for an OpenCV image array."""
     return "L" if image.ndim == 2 else "RGB"
 
 
 def summarize_steps(page: PreprocessedPage) -> dict[str, Any]:
+    """Return a summary dictionary of preprocessing metadata for a page."""
     return {
         "skew_angle": round(page.skew_angle, 3),
         "steps": list(page.steps),

@@ -49,6 +49,7 @@ class ValidationIssue:
     reason: str = ""
 
     def as_dict(self) -> dict[str, Any]:
+        """Serialize the validation issue as a dictionary."""
         return {
             "sheet": self.sheet,
             "row": self.row,
@@ -71,14 +72,17 @@ class ValidationReport:
 
     @property
     def error_count(self) -> int:
+        """Return the number of error-severity validation issues."""
         return sum(1 for issue in self.issues if issue["severity"] == "error")
 
 
     @property
     def warning_count(self) -> int:
+        """Return the number of warning-severity validation issues."""
         return sum(1 for issue in self.issues if issue["severity"] == "warning")
 
     def summary(self) -> dict[str, Any]:
+        """Return counts of records, errors, warnings, and review status."""
         errors = self.error_count
         warnings = self.warning_count
         return {
@@ -90,6 +94,7 @@ class ValidationReport:
 
 
 def _clean_number_text(raw: Any) -> str:
+    """Strip formatting symbols from numeric text or raise CoercionError."""
     text = str(raw).strip()
     if not text:
         raise CoercionError("The value is empty.")
@@ -192,6 +197,7 @@ def normalise_field_value(value: Any, data_type: str) -> Any:
 
 
 def _identifier_key(key: str) -> bool:
+    """Return True when a column key represents an identifier."""
     return key in IDENTIFIER_KEYS or key.endswith(IDENTIFIER_SUFFIXES)
 
 

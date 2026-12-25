@@ -32,7 +32,9 @@ BASE = f"http://127.0.0.1:{PORT}"
 
 
 def attach_console_checks(page, errors: list[str]) -> None:
+    """Record browser console and page errors into the errors list."""
     def record(message) -> None:
+        """Capture console error messages into the errors list."""
         if message.type == "error":
             errors.append(f"console: {message.text}")
 
@@ -41,6 +43,7 @@ def attach_console_checks(page, errors: list[str]) -> None:
 
 
 def no_horizontal_overflow(page) -> None:
+    """Assert that the page has no horizontal scrolling overflow."""
     overflow = page.evaluate(
         "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
     )
@@ -48,6 +51,7 @@ def no_horizontal_overflow(page) -> None:
 
 
 def run_check(app_errors: list[str], tmp: Path) -> None:
+    """Exercise upload, review, editing, template saving, and export in headless Chrome."""
     with sync_playwright() as p:
         browser = p.chromium.launch(
             channel="chrome",
@@ -160,6 +164,7 @@ def run_check(app_errors: list[str], tmp: Path) -> None:
 
 
 def main() -> int:
+    """Start a temporary Flask server and run the Phase 2 UI verification suite."""
     tmp_root = Path(tempfile.mkdtemp(prefix="docu-sheet-ui-phase2-"))
     app = create_app(
         {

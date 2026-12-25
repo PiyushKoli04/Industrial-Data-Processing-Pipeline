@@ -31,7 +31,7 @@ from services.schema_suggester import generate_schema_suggestion
 from services.storage import StorageError, safe_job_dir, safe_join
 from services.suggestion_store import write_suggestion
 
-_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docu-sheet-worker")
+_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="docu-sheet-worker")
 _active: set[str] = set()
 _futures: dict[str, Future] = {}
 _active_lock = threading.Lock()
@@ -40,7 +40,7 @@ REMOTE_PAGE_ENGINE = "remote"
 
 
 def enqueue_job(app: Flask, job_id: str) -> None:
-    """Submit a job to the single local worker (or run inline in tests)."""
+    """Submit a job to the background worker pool (or run inline in tests)."""
     if app.config.get("RUN_JOBS_SYNC"):
         process_job(app, job_id)
         return
@@ -64,6 +64,7 @@ def enqueue_job(app: Flask, job_id: str) -> None:
 
 
 def _run_guarded(app: Flask, job_id: str) -> None:
+    """Run a job and always remove it from the active set."""
     try:
         process_job(app, job_id)
     finally:
@@ -102,6 +103,7 @@ def cancel_or_wait_jobs(job_ids: Iterable[str], timeout: float = 30.0) -> list[s
 
 
 def _confidence(pages: list[PageResult]) -> float | None:
+    """Compute the mean word confidence across all pages, or None."""
     confidence_values = [
         word.confidence for page in pages for word in page.words
     ]
@@ -116,6 +118,7 @@ def _confidence(pages: list[PageResult]) -> float | None:
 
 
 def _write_json(path: Path, payload: Any) -> None:
+    """Atomically write a JSON payload to the target path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(
@@ -162,10 +165,12 @@ def _process_offline(
     source_path: Path,
     job: dict[str, Any],
 ) -> OfflineProcessingOutcome:
+    """Run the local offline OCR adapter for a job."""
     adapter = OfflineAdapter(app.config)
     pages_dir = safe_job_dir(app.config["PATHS"]["pages"], job_id)
 
     def on_progress(done: int, total: int) -> None:
+        """Update job progress and stage as pages finish processing."""
         total = max(1, total)
         pct = min(88, 10 + int(78 * done / total))
         stage = "reading" if pct < 50 else "extracting"
@@ -208,6 +213,7 @@ def _process_online(
     source_path: Path,
     job: dict[str, Any],
 ) -> OfflineProcessingOutcome:
+    """Run the remote processing adapter and render local previews."""
     adapter = RemoteAdapter(
         base_url=str(app.config.get("REMOTE_SERVICE_URL") or ""),
         token=str(app.config.get("REMOTE_SERVICE_TOKEN") or ""),

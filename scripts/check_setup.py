@@ -24,11 +24,13 @@ PACKAGES = [
 
 
 def package_status(name: str) -> tuple[bool, str]:
+    """Check whether a Python module is importable and return a status tuple."""
     found = importlib.util.find_spec(name) is not None
     return found, "installed" if found else "missing"
 
 
 def find_ocr_binary() -> Path | None:
+    """Locate the configured Tesseract executable, or return None on failure."""
     try:
         from config import load_settings
         from services.ocr import find_tesseract
@@ -77,6 +79,7 @@ def ocr_report(binary: Path | None) -> tuple[bool, bool]:
 
 
 def main() -> int:
+    """Run environment, OCR, application, and asset checks and print a setup report."""
     print("DocuSheet setup check")
     print("=" * 48)
 

@@ -30,6 +30,7 @@ MAX_CANDIDATE_LENGTH = 160
 
 class VerifiedRecordProvider(Protocol):
     def find(self, document_type: str, field_key: str) -> Sequence[VerifiedRecord]:
+        """Look up verified reference records matching a document type and field key."""
         ...
 
 
@@ -45,18 +46,22 @@ class Candidate:
 
 
 def _is_empty(value: Any) -> bool:
+    """Return True when a value is None or a blank string."""
     return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _token(value: str) -> str:
+    """Lowercase a token and strip leading and trailing punctuation."""
     return re.sub(r"^[^a-z0-9]+|[^a-z0-9]+$", "", str(value).lower())
 
 
 def _line_tokens(line: TextLine) -> list[str]:
+    """Convert all words in a text line to normalized tokens."""
     return [_token(word.text) for word in line.words]
 
 
 def _alias_entries(spec: FieldSpec) -> list[tuple[tuple[str, ...], str]]:
+    """Build tokenized label aliases for a field, sorted longest first."""
     aliases: list[str] = [spec.label, spec.key.replace("_", " "), *spec.aliases]
     entries: list[tuple[tuple[str, ...], str]] = []
     seen: set[tuple[str, ...]] = set()
@@ -73,6 +78,7 @@ def _alias_entries(spec: FieldSpec) -> list[tuple[tuple[str, ...], str]]:
 def _all_alias_entries(
     schema: DocumentFieldSchema | None,
 ) -> list[tuple[tuple[str, ...], str]]:
+    """Collect deduplicated tokenized aliases across every field in a schema."""
     if schema is None:
         return []
     entries: list[tuple[tuple[str, ...], str]] = []
@@ -91,6 +97,7 @@ def _match_alias(
     line: TextLine,
     entries: Sequence[tuple[tuple[str, ...], str]],
 ) -> tuple[int, int] | None:
+    """Return the token span of the best matching label alias on a line."""
     tokens = _line_tokens(line)
     best: tuple[int, int, int, int] | None = None
     for alias_tokens, _alias in entries:
@@ -114,6 +121,7 @@ def _match_alias(
 
 
 def _clean_value(text: str) -> str:
+    """Collapse internal whitespace and trim surrounding separator characters."""
     return " ".join(text.split()).strip().strip(":;-–—|")
 
 
@@ -123,6 +131,7 @@ def _value_below(
     label_line: TextLine,
     other_entries: Sequence[tuple[tuple[str, ...], str]],
 ) -> TextLine | None:
+    """Find the closest non-label line overlapping horizontally beneath a label."""
     label_box = label_line.bbox
     label_height = max(1.0, label_box[3] - label_box[1])
     for candidate in lines[index + 1 : index + 4]:
@@ -140,6 +149,7 @@ def _value_below(
 
 
 def _validate_candidate(spec: FieldSpec, raw_text: str) -> Any:
+    """Normalize and regex-check a raw candidate string against a field spec."""
     if _is_empty(raw_text):
         return None
     try:
@@ -164,6 +174,7 @@ def _candidate_from_words(
     factor: float = 0.9,
     raw_override: str | None = None,
 ) -> Candidate | None:
+    """Build a validated correction candidate from OCR label and value words."""
     raw_text = raw_override if raw_override is not None else _clean_value(
         " ".join(word.text for word in value_words)
     )
@@ -193,6 +204,7 @@ def _context_candidates(
     spec: FieldSpec,
     other_entries: Sequence[tuple[tuple[str, ...], str]],
 ) -> list[Candidate]:
+    """Extract candidates found near matching labels or matching the field pattern."""
     entries = _alias_entries(spec)
     candidates: list[Candidate] = []
 
@@ -256,6 +268,7 @@ def _existing_candidates(
     pages: Sequence[PageResult],
     spec: FieldSpec,
 ) -> list[Candidate]:
+    """Collect valid candidates from fields already extracted on document pages."""
     candidates: list[Candidate] = []
     for page in pages:
         for field_value in page.fields:
@@ -292,6 +305,7 @@ def _verified_candidates(
     document_type: str,
     spec: FieldSpec,
 ) -> list[Candidate]:
+    """Fetch and validate candidates from the optional verified-records provider."""
     if provider is None:
         return []
     try:
@@ -329,16 +343,19 @@ def _verified_candidates(
 
 
 def _value_key(value: Any) -> str:
+    """Return a canonical comparison key for deduplicating candidate values."""
     if isinstance(value, str):
         return value.strip().casefold()
     return repr(value)
 
 
 def _source_priority(candidate: Candidate) -> int:
+    """Rank page-grounded candidates ahead of verified database records."""
     return 2 if candidate.source.startswith("page:") else 1
 
 
 def _dedupe(candidates: Sequence[Candidate]) -> list[Candidate]:
+    """Keep the highest-priority, highest-confidence candidate per distinct value."""
     grouped: dict[str, list[Candidate]] = {}
     for candidate in candidates:
         grouped.setdefault(_value_key(candidate.value), []).append(candidate)
