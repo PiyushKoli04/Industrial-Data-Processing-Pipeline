@@ -515,12 +515,27 @@
 
   function renderSelectedFiles() {
     fileSelection.replaceChildren();
-    selectedFiles.forEach((file) => {
+    selectedFiles.forEach((file, index) => {
       const item = document.createElement("li");
       const label = document.createElement("span");
       label.textContent = `${file.name} · ${formatBytes(file.size)}`;
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "btn btn--plain remove-file";
+      removeBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>';
+      removeBtn.title = `Remove ${file.name}`;
+      removeBtn.addEventListener("click", () => {
+        selectedFiles.splice(index, 1);
+        renderSelectedFiles();
+        if (selectedFiles.length === 0) {
+          uploadNote.textContent = defaultUploadNote();
+        }
+      });
+
       item.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>';
       item.appendChild(label);
+      item.appendChild(removeBtn);
       fileSelection.appendChild(item);
     });
 
@@ -555,23 +570,44 @@
         rejected.push({ name: file.name, reason: "empty file" });
         return;
       }
-      if (accepted.length >= MAX_FILES) {
+      // Prevent duplicates by name + size
+      const isDuplicate = selectedFiles.some(
+        (existing) => existing.name === file.name && existing.size === file.size
+      );
+      if (isDuplicate) {
+        rejected.push({ name: file.name, reason: "already selected" });
+        return;
+      }
+      // Also prevent duplicates within the current batch being added
+      const isDuplicateInBatch = accepted.some(
+        (existing) => existing.name === file.name && existing.size === file.size
+      );
+      if (isDuplicateInBatch) {
+        rejected.push({ name: file.name, reason: "already selected" });
+        return;
+      }
+      // Enforce max 10 files across the entire selection
+      if (selectedFiles.length + accepted.length >= MAX_FILES) {
         rejected.push({ name: file.name, reason: `limit is ${MAX_FILES} files` });
         return;
       }
       accepted.push(file);
     });
 
-    selectedFiles = accepted;
+    // Add new files to the existing selection instead of replacing
+    selectedFiles = [...selectedFiles, ...accepted];
     renderSelectedFiles();
 
+    // Reset the file input so the same file can be selected again
+    if (fileInput) fileInput.value = "";
+
     if (accepted.length) {
-      let message = `${accepted.length} file${accepted.length === 1 ? "" : "s"} ready. Each file becomes its own job.`;
+      let message = `${accepted.length} file${accepted.length === 1 ? "" : "s"} added.`;
       if (rejected.length) message += ` ${rejected.length} skipped.`;
       uploadNote.textContent = message;
     } else if (rejected.length) {
-      uploadNote.textContent = `No valid files selected. ${rejected[0].name} was skipped: ${rejected[0].reason}.`;
-    } else {
+      uploadNote.textContent = `No files added. ${rejected[0].name} was skipped: ${rejected[0].reason}.`;
+    } else if (selectedFiles.length === 0) {
       uploadNote.textContent = defaultUploadNote();
     }
 
@@ -632,7 +668,7 @@
         );
       }
       window.setTimeout(() => {
-        window.location.href = jobs[0].href;
+        window.location.href = "/";
       }, 450);
     } catch (error) {
       uploadNote.textContent = error.message || "The upload failed. Try again.";

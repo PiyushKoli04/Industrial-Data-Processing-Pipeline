@@ -30,7 +30,7 @@ from services.schema_suggester import generate_schema_suggestion
 from services.storage import StorageError, safe_job_dir, safe_join
 from services.suggestion_store import write_suggestion
 
-_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docu-sheet-worker")
+_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="docu-sheet-worker")
 _active: set[str] = set()
 _active_lock = threading.Lock()
 

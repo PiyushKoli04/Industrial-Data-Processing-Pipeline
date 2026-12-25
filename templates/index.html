@@ -206,7 +206,19 @@
         <a class="recent-card__link" href="#documents">View All <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
       </div>
       <ul class="recent-list">
-        {% for job in jobs[:4] %}
+        {% set processing_jobs = jobs|selectattr("status", "equalto", "processing")|list %}
+        {% set processing_count = processing_jobs|length %}
+        {% if processing_count == 1 %}
+          {% set recent_jobs = [] %}
+          {% for job in jobs %}
+            {% if job.status != 'processing' and recent_jobs|length < 4 %}
+              {% set _ = recent_jobs.append(job) %}
+            {% endif %}
+          {% endfor %}
+        {% else %}
+          {% set recent_jobs = jobs[:4] %}
+        {% endif %}
+        {% for job in recent_jobs %}
           {% set jmeta = status_meta(job.status) %}
           <li class="recent-row">
             <span class="recent-row__icon recent-row__icon--{{ jmeta.tone }}" aria-hidden="true">
