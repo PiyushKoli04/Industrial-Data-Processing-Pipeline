@@ -106,6 +106,7 @@ def free_port(preferred: int = DEFAULT_PORT) -> int:
 
 
 def is_healthy(port: int, timeout: float = 1.5) -> bool:
+    """Return True if the loopback server responds with ok on /healthz."""
     url = f"http://{HOST}:{port}/healthz"
     # Ignore any system HTTP proxy: the health check is always loopback.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -120,6 +121,7 @@ def is_healthy(port: int, timeout: float = 1.5) -> bool:
 
 
 def read_state(state_file: Path) -> dict[str, object]:
+    """Read the saved server state JSON file, returning {} on failure."""
     try:
         payload = json.loads(state_file.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else {}
@@ -128,6 +130,7 @@ def read_state(state_file: Path) -> dict[str, object]:
 
 
 def write_state(state_file: Path, port: int) -> None:
+    """Atomically write the running server PID, port, URL, and start time."""
     payload = {
         "pid": os.getpid(),
         "port": port,
@@ -140,6 +143,7 @@ def write_state(state_file: Path, port: int) -> None:
 
 
 def remove_state_if_ours(state_file: Path) -> None:
+    """Delete the state file only if it belongs to the current process."""
     state = read_state(state_file)
     try:
         pid = int(state.get("pid") or 0)
@@ -153,6 +157,7 @@ def remove_state_if_ours(state_file: Path) -> None:
 
 
 def open_browser(url: str) -> None:
+    """Open the given URL in the default browser unless disabled by env."""
     if os.environ.get("DOCUSHEET_NO_BROWSER") == "1":
         return
     try:
@@ -167,6 +172,7 @@ def open_browser(url: str) -> None:
 
 
 def _open_when_ready(port: int) -> None:
+    """Poll the local server until healthy, then open it in the browser."""
     deadline = time.time() + 45
     while time.time() < deadline:
         if is_healthy(port, timeout=1.0):
@@ -176,6 +182,7 @@ def _open_when_ready(port: int) -> None:
 
 
 def _show_error(message: str) -> None:
+    """Display a Windows error dialog when startup fails."""
     if os.name == "nt":
         try:
             import ctypes
@@ -186,6 +193,7 @@ def _show_error(message: str) -> None:
 
 
 def _redirect_std_streams(log_dir: Path) -> None:
+    """Redirect missing stdout/stderr streams to launcher.log for GUI launches."""
     if sys.stdout is not None and sys.stderr is not None:
         return
     log_path = log_dir / "launcher.log"
@@ -200,6 +208,7 @@ def _redirect_std_streams(log_dir: Path) -> None:
 
 
 def main() -> int:
+    """Start the offline desktop server or reuse an already healthy instance."""
     try:
         paths = configure_environment()
     except Exception as exc:  # pragma: no cover - desktop error path

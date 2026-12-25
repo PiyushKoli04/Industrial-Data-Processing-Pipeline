@@ -103,6 +103,7 @@ assert set(PROFILES) == {*CONTENT_DOCUMENT_TYPES, "unknown"}
 
 
 def profile_for(label: str) -> DocumentProfile:
+    """Return the extraction profile for a document type label."""
     return PROFILES.get(label, PROFILES["unknown"])
 
 

@@ -26,6 +26,7 @@ FONT_CANDIDATES = [
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont:
+    """Load a usable TrueType font at the requested size, falling back to Pillow's default."""
     for path in FONT_CANDIDATES:
         if path.is_file():
             return ImageFont.truetype(str(path), size)
@@ -43,6 +44,7 @@ def draw_page(
     ink: str = "#111111",
     paper: str = "white",
 ) -> Path:
+    """Render lines of text onto a synthetic page image and save it to path."""
     image = Image.new("RGB", size, paper)
     draw = ImageDraw.Draw(image)
     font = _font(52)
@@ -63,6 +65,7 @@ def draw_page(
 
 
 def text_pdf(path: Path, pages: int = 1, label: str = "INVOICE") -> Path:
+    """Generate a PDF containing embedded invoice text across one or more pages."""
     document = fitz.open()
     for index in range(pages):
         page = document.new_page(width=595, height=842)
@@ -79,6 +82,7 @@ def text_pdf(path: Path, pages: int = 1, label: str = "INVOICE") -> Path:
 
 
 def scanned_pdf(path: Path, image_path: Path) -> Path:
+    """Wrap a raster image inside a single-page PDF with no text layer."""
     document = fitz.open()
     page = document.new_page(width=595, height=421)
     page.insert_image(page.rect, filename=str(image_path))
@@ -88,6 +92,7 @@ def scanned_pdf(path: Path, image_path: Path) -> Path:
 
 
 def mixed_pdf(path: Path, image_path: Path) -> Path:
+    """Create a two-page PDF with one embedded-text page and one scanned image page."""
     document = fitz.open()
     first = document.new_page(width=595, height=842)
     first.insert_text((60, 75), "MIXED DOCUMENT", fontsize=26)
@@ -101,6 +106,7 @@ def mixed_pdf(path: Path, image_path: Path) -> Path:
 
 
 def build_fixtures(directory: Path | None = None) -> list[dict[str, str]]:
+    """Generate all synthetic Phase 1 benchmark documents in the target directory."""
     directory = Path(directory or FIXTURE_DIR)
     directory.mkdir(parents=True, exist_ok=True)
 
@@ -127,6 +133,7 @@ def build_fixtures(directory: Path | None = None) -> list[dict[str, str]]:
     fixtures: list[dict[str, str]] = []
 
     def add(name: str, path: Path, note: str) -> None:
+        """Append a generated fixture entry to the manifest list."""
         fixtures.append({"name": name, "path": str(path), "note": note})
 
     add("digital_invoice.pdf", text_pdf(directory / "digital_invoice.pdf"), "embedded text")
@@ -178,6 +185,7 @@ def build_fixtures(directory: Path | None = None) -> list[dict[str, str]]:
 
 
 def main() -> None:
+    """Build the synthetic fixtures in FIXTURE_DIR and print a summary."""
     fixtures = build_fixtures()
     print(f"Wrote {len(fixtures)} fixtures to {FIXTURE_DIR}")
     for item in fixtures:

@@ -108,12 +108,14 @@ HEADER_TOKEN_ALIASES = {
 
 
 def _header_tokens(value: str) -> set[str]:
+    """Extract normalized lowercase words from a column header string."""
     lowered = re.sub(r"\b(?:7ota|tota|7otal)\b", "total", value.lower())
     tokens = re.findall(r"[a-z]+", lowered)
     return {HEADER_TOKEN_ALIASES.get(token, token) for token in tokens}
 
 
 def _looks_like_data_line(line: TextLine) -> bool:
+    """Return True when a line appears to contain table data values."""
     numeric = sum(1 for word in line.words if _looks_numeric(word.text))
     if numeric == 0:
         return False
@@ -122,6 +124,7 @@ def _looks_like_data_line(line: TextLine) -> bool:
 
 
 def _looks_like_header(line: TextLine) -> bool:
+    """Return True when a line contains multiple known header keywords."""
     if _looks_like_data_line(line):
         return False
     keywords = sum(
@@ -280,6 +283,7 @@ def _overlapping_columns(
     word: Word,
     columns: Sequence[tuple[float, float]],
 ) -> list[tuple[int, float]]:
+    """Return column indices and overlap widths covered by a word."""
     width = max(1.0, word.bbox[2] - word.bbox[0])
     overlaps: list[tuple[int, float]] = []
     for index, (x0, x1) in enumerate(columns):
@@ -293,6 +297,7 @@ def _column_text_lengths(
     lines: Sequence[TextLine],
     columns: Sequence[tuple[float, float]],
 ) -> list[int | None]:
+    """Estimate the median token length per detected column."""
     lengths: list[list[int]] = [[] for _ in columns]
     for line in lines:
         for word in line.words:
@@ -339,6 +344,7 @@ def _split_numeric_word(
         return None
 
     def score(parts: list[str]) -> tuple[int, tuple[int, ...]]:
+        """Score how closely split token lengths match expected column widths."""
         difference = 0
         for (column, _), part in zip(overlaps, parts):
             expected = expected_lengths[column]
@@ -369,6 +375,7 @@ def _split_numeric_word(
 def _column_for_word(
     word: Word, columns: Sequence[tuple[float, float]]
 ) -> int:
+    """Return the best matching column index for a word."""
     best_index = 0
     best_score: tuple[float, float] | None = None
     center = (word.bbox[0] + word.bbox[2]) / 2.0
@@ -387,6 +394,7 @@ def _line_groups(
     columns: Sequence[tuple[float, float]],
     expected_lengths: Sequence[int | None] | None = None,
 ) -> list[list[Word]]:
+    """Assign words on a line to columns, splitting merged numeric tokens."""
     groups: list[list[Word]] = [[] for _ in columns]
     for word in line.words:
         overlaps = _overlapping_columns(word, columns)
@@ -409,6 +417,7 @@ def _line_groups(
 def _raw_labels(
     header: TextLine, columns: Sequence[tuple[float, float]]
 ) -> list[str]:
+    """Extract raw header text for each column from a header line."""
     groups: list[list[Word]] = [[] for _ in columns]
     for word in header.words:
         groups[_column_for_word(word, columns)].append(word)
@@ -420,6 +429,7 @@ def _raw_labels(
 
 
 def _canonical_header(raw: str, index: int) -> str:
+    """Map a raw header label to a clean canonical column name."""
     tokens = _header_tokens(raw)
     if not tokens:
         cleaned = raw.strip()
@@ -485,6 +495,7 @@ def _split_code_column(
 
 
 def _cell_from_words(words: Sequence[Word]) -> TableCell:
+    """Build a TableCell from a sequence of words."""
     if not words:
         return TableCell(text="")
     ordered = sorted(words, key=lambda word: (word.bbox[1], word.bbox[0]))
@@ -506,18 +517,22 @@ class _Rect:
 
     @property
     def x1(self) -> int:
+        """Return the right edge coordinate of the rectangle."""
         return self.x + self.width
 
     @property
     def y1(self) -> int:
+        """Return the bottom edge coordinate of the rectangle."""
         return self.y + self.height
 
     @property
     def area(self) -> int:
+        """Return the area of the rectangle in square pixels."""
         return self.width * self.height
 
 
 def _to_gray(image: np.ndarray) -> np.ndarray:
+    """Convert a color image array to grayscale if needed."""
     if image.ndim == 2:
         return image
     if image.shape[2] == 3:
@@ -528,6 +543,7 @@ def _to_gray(image: np.ndarray) -> np.ndarray:
 
 
 def _downscale(gray: np.ndarray, target: int = 1800) -> tuple[np.ndarray, float]:
+    """Shrink a grayscale image so its longest side fits within target."""
     height, width = gray.shape[:2]
     longest = max(height, width)
     if longest <= target:
@@ -544,6 +560,7 @@ def _downscale(gray: np.ndarray, target: int = 1800) -> tuple[np.ndarray, float]
 def _cluster_positions(
     positions: Sequence[int], tolerance: int = 2
 ) -> list[float]:
+    """Merge nearby integer coordinates into averaged cluster centers."""
     clusters: list[list[int]] = []
     for position in positions:
         if clusters and position - clusters[-1][-1] <= tolerance:
@@ -673,6 +690,7 @@ def _ruled_groups(gray: np.ndarray) -> list[list[_Rect]]:
 
 
 def _cluster(values: Sequence[float], tolerance: float) -> list[float]:
+    """Group nearby float values and return the mean of each cluster."""
     clusters: list[list[float]] = []
     for value in sorted(values):
         if clusters and abs(value - clusters[-1][-1]) <= tolerance:
@@ -683,12 +701,14 @@ def _cluster(values: Sequence[float], tolerance: float) -> list[float]:
 
 
 def _nearest_index(value: float, centers: Sequence[float]) -> int:
+    """Return the index of the center closest to a coordinate value."""
     return min(range(len(centers)), key=lambda index: abs(centers[index] - value))
 
 
 def _words_in_rect(
     words: Sequence[Word], rect: _Rect, scale: float = 1.0
 ) -> list[Word]:
+    """Return words whose centers fall inside the scaled rectangle."""
     x0 = rect.x / scale
     y0 = rect.y / scale
     x1 = rect.x1 / scale
@@ -741,6 +761,7 @@ def _cell_from_rect(
     page_number: int,
     scale: float,
 ) -> TableCell:
+    """Build a TableCell from words contained in a grid cell rectangle."""
     inside = _words_in_rect(words, rect, scale)
     text = _cell_text_from_words(inside)
     confidence = (
@@ -762,6 +783,7 @@ def _table_from_group(
     table_index: int,
     scale: float,
 ) -> Table | None:
+    """Assemble a Table object from a cluster of ruled cell rectangles."""
     if len(group) < 4:
         return None
 
@@ -832,6 +854,7 @@ def _detect_ruled(
     words: Sequence[Word],
     page_number: int,
 ) -> list[Table]:
+    """Detect tables defined by horizontal and vertical ruled grid lines."""
     gray = _to_gray(image)
     gray, scale = _downscale(gray)
     groups = _ruled_groups(gray)
@@ -870,10 +893,12 @@ def _can_start_table_run(line: TextLine) -> bool:
 
 
 def _looks_numeric(value: str) -> bool:
+    """Return True when a token matches a numeric format."""
     return NUMERIC.match(value.replace(",", "")) is not None
 
 
 def _looks_like_summary(line: TextLine) -> bool:
+    """Return True when a line looks like a total or summary row."""
     tokens = [word.text.strip().lower() for word in line.words]
     if not tokens:
         return False
@@ -887,6 +912,7 @@ def _fallback_table(
     page_number: int,
     table_index: int,
 ) -> Table | None:
+    """Detect an unruled table by clustering aligned text lines."""
     lines = group_lines(words)
     if len(lines) < 2:
         return None

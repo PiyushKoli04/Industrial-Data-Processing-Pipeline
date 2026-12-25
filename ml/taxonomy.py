@@ -76,6 +76,7 @@ class LabelConfig:
 
 
 def _normalise_key(value: str) -> str:
+    """Convert a string into a lowercase underscore-separated label key."""
     return re.sub(r"[^a-z0-9]+", "_", str(value).strip().lower()).strip("_")
 
 

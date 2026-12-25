@@ -30,4 +30,5 @@ class PageClassifier(Protocol):
     status: str
 
     def predict_page(self, page: PageResult) -> ModelPagePrediction:
+        """Predict the document label and confidence for a single page."""
         ...

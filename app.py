@@ -2,14 +2,29 @@ from __future__ import annotations
 
 import os
 import secrets
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, render_template, request, session
+from flask import (
+    Flask,
+    abort,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 
 from config import load_settings
-from db import close_db, init_db
-from routes import api_bp, pages_bp
+from db import close_db, get_user_by_id, init_db
+from routes import api_bp, auth_bp, pages_bp
+from services.firebase_auth import (
+    FirebaseConfigError,
+    is_firebase_enabled,
+    validate_firebase_config,
+)
 from services.formatting import confidence_label, format_created, status_meta
 from services.processing_mode import current_processing_mode, remote_configuration
 from services.storage import ensure_data_dirs
@@ -18,6 +33,7 @@ APP_VERSION = "0.6.0"
 
 
 def create_app(test_config: dict | None = None) -> Flask:
+    """Create and configure the Flask application instance."""
     settings = load_settings()
     app = Flask(__name__)
     app.config.from_mapping(
@@ -26,6 +42,20 @@ def create_app(test_config: dict | None = None) -> Flask:
         APP_NAME=settings.app_name,
         DISPLAY_NAME=settings.display_name,
         APP_VERSION=APP_VERSION,
+        FIREBASE_AUTH_ENABLED=settings.firebase_auth_enabled,
+        FIREBASE_API_KEY=settings.firebase_api_key,
+        FIREBASE_AUTH_DOMAIN=settings.firebase_auth_domain,
+        FIREBASE_PROJECT_ID=settings.firebase_project_id,
+        FIREBASE_APP_ID=settings.firebase_app_id,
+        FIREBASE_STORAGE_BUCKET=settings.firebase_storage_bucket,
+        FIREBASE_MESSAGING_SENDER_ID=settings.firebase_messaging_sender_id,
+        FIREBASE_MEASUREMENT_ID=settings.firebase_measurement_id,
+        FIREBASE_SERVICE_ACCOUNT_JSON=settings.firebase_service_account_json,
+        FIREBASE_SERVICE_ACCOUNT_FILE=settings.firebase_service_account_file,
+        FIREBASE_CLIENT_EMAIL=settings.firebase_client_email,
+        FIREBASE_PRIVATE_KEY=settings.firebase_private_key,
+        ALLOWED_EMAILS=settings.allowed_emails,
+        ALLOWED_EMAIL_DOMAINS=settings.allowed_email_domains,
         DATA_DIR=str(settings.data_dir),
         MAX_UPLOAD_MB=settings.max_upload_mb,
         RETENTION_HOURS=settings.retention_hours,
@@ -74,6 +104,9 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     app.config["MAX_CONTENT_LENGTH"] = int(app.config["MAX_UPLOAD_MB"]) * 1024 * 1024
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
     app.config["DATA_DIR"] = str(Path(app.config["DATA_DIR"]).resolve())
     app.config["PATHS"] = ensure_data_dirs(Path(app.config["DATA_DIR"]))
 
@@ -88,20 +121,46 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     app.register_blueprint(pages_bp)
     app.register_blueprint(api_bp)
+    app.register_blueprint(auth_bp)
 
     site_password = str(app.config.get("SITE_PASSWORD") or "").strip()
+    firebase_auth_enabled = is_firebase_enabled(app.config)
 
-    if os.environ.get("RENDER") and not site_password:
-        # Fail closed instead of exposing document uploads on a public host.
+    if firebase_auth_enabled:
+        try:
+            app.config["FIREBASE_WEB_CONFIG"] = validate_firebase_config(
+                app.config
+            )
+        except FirebaseConfigError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+    if os.environ.get("RENDER") and (
+        not str(app.config.get("SECRET_KEY") or "").strip()
+        or str(app.config.get("SECRET_KEY")).strip()
+        == "docu-sheet-local-dev-change-me"
+    ):
         raise RuntimeError(
-            "SITE_PASSWORD must be set before deploying on Render. Add it in "
-            "the Render dashboard and redeploy."
+            "SECRET_KEY must be set to a strong random value on Render."
         )
 
-    if site_password:
+    if os.environ.get("RENDER") and not site_password and not firebase_auth_enabled:
+        # Fail closed instead of exposing document uploads on a public host.
+        raise RuntimeError(
+            "SITE_PASSWORD or Firebase Authentication must be configured "
+            "before deploying on Render. Add SITE_PASSWORD or the Firebase "
+            "environment variables in the Render dashboard and redeploy."
+        )
+
+    if site_password and firebase_auth_enabled:
+        app.logger.warning(
+            "SITE_PASSWORD is ignored while Firebase Authentication is enabled."
+        )
+
+    if site_password and not firebase_auth_enabled:
 
         @app.before_request
         def require_site_password():
+            """Enforce HTTP Basic auth when a site password is configured."""
             # Render's health check must answer without credentials.
             if request.path == "/healthz":
                 return None
@@ -119,8 +178,44 @@ def create_app(test_config: dict | None = None) -> Flask:
                 {"WWW-Authenticate": 'Basic realm="DocuSheet", charset="UTF-8"'},
             )
 
+    if firebase_auth_enabled:
+
+        @app.before_request
+        def load_user_and_require_login():
+            """Restore the signed-in user and protect authenticated routes."""
+            g.user = None
+            user_id = session.get("user_id")
+            if user_id is not None:
+                user = get_user_by_id(user_id)
+                session_uid = session.get("firebase_uid")
+                if user is None or (
+                    session_uid and user.get("firebase_uid") != session_uid
+                ):
+                    session.clear()
+                else:
+                    g.user = user
+
+            # Health checks and static assets stay public.
+            if request.path == "/healthz" or request.path.startswith("/static/"):
+                return None
+            # The login page and auth endpoints handle their own access rules.
+            if request.path in {
+                "/login",
+                "/auth/firebase",
+                "/auth/logout",
+                "/logout",
+            }:
+                return None
+            if getattr(g, "user", None) is None:
+                if request.path.startswith("/api/"):
+                    return jsonify({"error": "Authentication required."}), 401
+                next_path = request.full_path.rstrip("?")
+                return redirect(url_for("auth.login", next=next_path))
+            return None
+
     @app.before_request
     def csrf_protect():
+        """Validate the CSRF token on state-changing requests."""
         if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
             return None
         expected = session.get("csrf_token")
@@ -130,25 +225,52 @@ def create_app(test_config: dict | None = None) -> Flask:
             or not supplied
             or not secrets.compare_digest(str(expected), str(supplied))
         ):
-            if request.path.startswith("/api/"):
+            if request.path.startswith(("/api/", "/auth/")):
                 return jsonify({"error": "Invalid or missing CSRF token."}), 403
             abort(403)
         return None
 
     @app.after_request
     def security_headers(response):
+        """Attach default security headers to every HTTP response."""
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self'; base-uri 'self'; form-action 'self'; "
-            "frame-ancestors 'none'; img-src 'self' data:; "
-            "font-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'",
-        )
+        if firebase_auth_enabled and request.path == "/login":
+            csp = (
+                "default-src 'self'; base-uri 'self'; form-action 'self'; "
+                "frame-ancestors 'none'; "
+                "img-src 'self' data: https://lh3.googleusercontent.com "
+                "https://*.googleusercontent.com; "
+                "font-src 'self'; style-src 'self'; "
+                "script-src 'self' https://www.gstatic.com https://apis.google.com; "
+                "connect-src 'self' https://identitytoolkit.googleapis.com "
+                "https://securetoken.googleapis.com https://www.googleapis.com "
+                "https://*.firebaseapp.com; "
+                "frame-src https://accounts.google.com "
+                "https://*.firebaseapp.com https://*.web.app"
+            )
+        elif firebase_auth_enabled:
+            csp = (
+                "default-src 'self'; base-uri 'self'; form-action 'self'; "
+                "frame-ancestors 'none'; "
+                "img-src 'self' data: https://lh3.googleusercontent.com "
+                "https://*.googleusercontent.com; "
+                "font-src 'self'; style-src 'self'; script-src 'self'; "
+                "connect-src 'self'"
+            )
+        else:
+            csp = (
+                "default-src 'self'; base-uri 'self'; form-action 'self'; "
+                "frame-ancestors 'none'; img-src 'self' data:; "
+                "font-src 'self'; style-src 'self'; script-src 'self'; "
+                "connect-src 'self'"
+            )
+        response.headers.setdefault("Content-Security-Policy", csp)
         return response
 
     def csrf_token() -> str:
+        """Return the current session's CSRF token, creating one if missing."""
         token = session.get("csrf_token")
         if not token:
             token = secrets.token_urlsafe(32)
@@ -162,6 +284,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.context_processor
     def layout_context() -> dict:
+        """Provide shared navigation, app metadata, and mode details to templates."""
         endpoint = request.endpoint or ""
         active_nav = "home"
         if endpoint.startswith("pages.templates"):
@@ -176,6 +299,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             "app_name": app.config["APP_NAME"],
             "display_name": app.config["DISPLAY_NAME"],
             "app_version": app.config["APP_VERSION"],
+            "firebase_auth_enabled": firebase_auth_enabled,
+            "current_user": getattr(g, "user", None),
             "max_upload_mb": app.config["MAX_UPLOAD_MB"],
             "current_year": date.today().year,
             "processing_mode": current_processing_mode(),
@@ -187,10 +312,12 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.get("/healthz")
     def healthz():
+        """Return a simple unauthenticated liveness probe response."""
         return jsonify({"status": "ok"})
 
     @app.errorhandler(403)
     def forbidden(error):
+        """Render a JSON or HTML response for HTTP 403 errors."""
         if request.path.startswith("/api/"):
             return jsonify({"error": "Forbidden."}), 403
         return (
@@ -205,6 +332,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.errorhandler(404)
     def not_found(error):
+        """Render a JSON or HTML response for HTTP 404 errors."""
         if request.path.startswith("/api/"):
             return jsonify({"error": "Not found."}), 404
         return (
@@ -219,6 +347,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.errorhandler(413)
     def too_large(error):
+        """Render a JSON or HTML response when an upload exceeds the size limit."""
         limit = app.config["MAX_UPLOAD_MB"]
         if request.path.startswith("/api/"):
             return jsonify({"error": f"File exceeds the {limit} MB limit."}), 413
@@ -234,6 +363,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.errorhandler(500)
     def server_error(error):
+        """Render a JSON or HTML response for unexpected HTTP 500 errors."""
         if request.path.startswith("/api/"):
             return jsonify({"error": "The server could not complete the request."}), 500
         return (

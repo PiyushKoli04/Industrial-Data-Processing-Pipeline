@@ -18,17 +18,20 @@ from services.storage import safe_join
 
 class RemoteStore:
     def __init__(self, root: Path, retention_hours: float) -> None:
+        """Initialize the temporary upload store with a retention window."""
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.retention_hours = max(0.0, float(retention_hours))
 
     def new_request(self) -> tuple[str, Path]:
+        """Create and return a unique request ID and its temporary directory."""
         request_id = uuid.uuid4().hex
         request_dir = safe_join(self.root, request_id)
         request_dir.mkdir(parents=True, exist_ok=False)
         return request_id, request_dir
 
     def remove(self, request_id: str) -> None:
+        """Delete the temporary directory for a request ID, ignoring errors."""
         try:
             request_dir = safe_join(self.root, request_id)
         except Exception:  # noqa: BLE001 - invalid ids are simply ignored

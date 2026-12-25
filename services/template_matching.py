@@ -27,6 +27,7 @@ class TemplateMatch:
     missing_required: tuple[str, ...]
 
     def as_dict(self) -> dict[str, Any]:
+        """Serialize the template match summary as a dictionary."""
         return {
             "template_id": self.template_id,
             "name": self.name,
@@ -38,12 +39,14 @@ class TemplateMatch:
 
 
 def _normalise_header(value: str) -> str:
+    """Collapse whitespace and casefold a table header for matching."""
     return " ".join((value or "").split()).casefold()
 
 
 def _source_index(
     result: DocumentResult,
 ) -> tuple[set[str], dict[str, set[str]]]:
+    """Index all field keys and normalized table headers in a document."""
     fields: set[str] = set()
     tables: dict[str, set[str]] = {}
     for page in result.pages:
@@ -55,6 +58,7 @@ def _source_index(
 
 
 def _schema_from_template(template: Any) -> OutputSchema:
+    """Extract and validate an OutputSchema from a template object."""
     if isinstance(template, OutputSchema):
         return template
     payload = template.get("schema") if isinstance(template, dict) else None
@@ -70,6 +74,7 @@ def score_template(
     template_id: str | None = None,
     name: str | None = None,
 ) -> TemplateMatch:
+    """Score how well a saved template matches a document's sources."""
     schema = _schema_from_template(template)
     fields, tables = _source_index(result)
 
@@ -122,6 +127,7 @@ def rank_templates(
     templates: Sequence[dict[str, Any] | OutputSchema],
     limit: int = 3,
 ) -> list[TemplateMatch]:
+    """Return the top matching templates sorted by score and coverage."""
     matches: list[TemplateMatch] = []
     for template in templates:
         try:

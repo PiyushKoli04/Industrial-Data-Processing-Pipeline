@@ -14,13 +14,15 @@
     {% set counts.exported = counts.exported + 1 %}
   {% endif %}
 {% endfor %}
+{% set greeting_name = current_user.name.split()[0] if current_user and current_user.name else display_name %}
+{% set profile_name = (current_user.name or current_user.email) if current_user else display_name %}
 {% set effective_max_mb = [max_upload_mb, remote_max_upload_mb]|min if processing_mode == 'online' else max_upload_mb %}
 <h1 class="sr-only">Dashboard</h1>
 <div class="page page--home">
   <header class="home-header dashboard-header">
     <div class="home-header__copy">
       <p class="eyebrow">Dashboard</p>
-      <h1>Hello, {{ display_name }}<span class="title-dot">.</span></h1>
+      <h1>Hello, {{ greeting_name }}<span class="title-dot">.</span></h1>
       <p class="page-intro">Welcome back — here's your document processing overview.</p>
     </div>
     <div class="home-header__tools">
@@ -33,10 +35,27 @@
         </button>
       </label>
       <span class="offline-chip{% if processing_mode == 'online' %} offline-chip--online{% endif %}"><span class="status-dot" aria-hidden="true"></span> {{ 'Connected' if processing_mode == 'online' else 'Standard' }}</span>
-      <span class="profile-chip" title="Signed in as {{ display_name }}">
-        <span class="profile-chip__avatar" aria-hidden="true">{{ display_name[:1]|upper }}</span>
-        <span class="profile-chip__name">{{ display_name }}</span>
-      </span>
+      {% if firebase_auth_enabled and current_user %}
+        <div class="profile-chip profile-chip--account" title="Signed in as {{ profile_name }}">
+          {% if current_user.picture %}
+            <img class="profile-chip__avatar profile-chip__avatar--image" src="{{ current_user.picture }}" alt="" referrerpolicy="no-referrer">
+          {% else %}
+            <span class="profile-chip__avatar" aria-hidden="true">{{ profile_name[:1]|upper }}</span>
+          {% endif %}
+          <span class="profile-chip__name">{{ profile_name }}</span>
+          <form class="profile-chip__form" action="{{ url_for('auth.logout') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="profile-chip__signout" type="submit" aria-label="Sign out" title="Sign out">
+              <svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg>
+            </button>
+          </form>
+        </div>
+      {% else %}
+        <span class="profile-chip" title="Signed in as {{ display_name }}">
+          <span class="profile-chip__avatar" aria-hidden="true">{{ display_name[:1]|upper }}</span>
+          <span class="profile-chip__name">{{ display_name }}</span>
+        </span>
+      {% endif %}
     </div>
   </header>
 

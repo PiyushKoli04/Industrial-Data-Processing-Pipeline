@@ -37,6 +37,7 @@ class ClassMetrics:
 
     @property
     def missing_verified(self) -> int:
+        """Return how many more verified samples are needed to support this class."""
         return max(0, self.required - self.verified_support)
 
 
@@ -56,6 +57,7 @@ class ClassificationMetrics:
 
     @property
     def supported_classes(self) -> list[str]:
+        """Return the labels whose verified sample count meets the support threshold."""
         return [metric.label for metric in self.per_class if metric.supported]
 
 
@@ -106,12 +108,14 @@ class SchemaSuggestionMetrics:
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:
+    """Divide numerator by denominator rounded to 4 decimals, or return None for zero."""
     if denominator == 0:
         return None
     return round(numerator / denominator, 4)
 
 
 def _safe_f1(precision: float | None, recall: float | None) -> float | None:
+    """Compute the F1 score from precision and recall, handling None and zero sums."""
     if precision is None or recall is None:
         return None
     if precision + recall == 0:
@@ -126,6 +130,7 @@ def build_classification_metrics(
     min_samples: int = MIN_LABELLED_SAMPLES,
     min_unknown: int = MIN_UNKNOWN_SAMPLES,
 ) -> ClassificationMetrics:
+    """Compute accuracy, confusion matrix, per-class metrics, and macro F1."""
     if len(labels) != len(predictions):
         raise ValueError("labels and predictions must have the same length")
 
@@ -214,6 +219,7 @@ def build_classification_metrics(
 
 
 def _normalise_text(value: str) -> str:
+    """Collapse consecutive whitespace into single spaces."""
     return " ".join(value.split())
 
 
@@ -254,6 +260,7 @@ def field_metrics(
     labels: Sequence[DocumentLabel],
     actual_fields: Sequence[Mapping[str, Any]],
 ) -> FieldMetrics:
+    """Aggregate exact-match field extraction accuracy across labelled documents."""
     if len(labels) != len(actual_fields):
         raise ValueError("labels and actual_fields must have the same length")
     documents = 0
@@ -293,6 +300,7 @@ def text_metrics(
     labels: Sequence[DocumentLabel],
     actual_texts: Sequence[str],
 ) -> TextMetrics:
+    """Compute aggregate character and word error rates across labelled documents."""
     if len(labels) != len(actual_texts):
         raise ValueError("labels and actual_texts must have the same length")
     documents = 0
@@ -328,6 +336,7 @@ def text_metrics(
 def _table_parts(
     table: ExpectedTable | Mapping[str, Any] | Any,
 ) -> tuple[list[str], list[list[str]]]:
+    """Extract string headers and row cells from an expected or extracted table."""
     if isinstance(table, ExpectedTable):
         headers = list(table.headers)
         rows = [list(row) for row in table.rows]
@@ -349,6 +358,7 @@ def table_metrics(
     labels: Sequence[DocumentLabel],
     actual_tables: Sequence[Sequence[Any]],
 ) -> TableMetrics:
+    """Measure header-aligned table cell match accuracy across labelled documents."""
     if len(labels) != len(actual_tables):
         raise ValueError("labels and actual_tables must have the same length")
     documents = 0
@@ -413,6 +423,7 @@ SchemaSignature = tuple[str, str, tuple[str, str]]
 
 
 def _expected_schema_signature(column: ExpectedSchemaColumn) -> SchemaSignature:
+    """Build a normalised (header, type, source) signature for an expected column."""
     kind, _, reference = column.source.partition(":")
     return (
         _normalise_text(column.header).casefold(),
@@ -422,6 +433,7 @@ def _expected_schema_signature(column: ExpectedSchemaColumn) -> SchemaSignature:
 
 
 def _actual_schema_signature(column: Any) -> SchemaSignature | None:
+    """Build a normalised signature for a suggested column, skipping system or blank columns."""
     if column.key in SYSTEM_SCHEMA_KEYS:
         return None
     source = column.source

@@ -1,6 +1,7 @@
 Flask>=3.0,<4
 pydantic>=2.7,<3
 pydantic-settings>=2.2,<3
+firebase-admin>=6.5,<8
 PyMuPDF>=1.24,<2
 Pillow>=10,<13
 opencv-python-headless>=4.9,<5

@@ -18,6 +18,7 @@ def app(tmp_path):
         {
             "TESTING": True,
             "SECRET_KEY": "test-secret-key",
+            "FIREBASE_AUTH_ENABLED": False,
             "SITE_PASSWORD": "",
             "APP_MODE": "offline",
             "REMOTE_SERVICE_URL": "",

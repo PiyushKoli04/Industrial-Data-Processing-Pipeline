@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     error_message TEXT,
     review_status TEXT NOT NULL DEFAULT 'needs_review',
     auto_approved INTEGER NOT NULL DEFAULT 0,
-    version INTEGER NOT NULL DEFAULT 1
+    version INTEGER NOT NULL DEFAULT 1,
+    user_id INTEGER
 );
 """
 
@@ -49,7 +50,8 @@ CREATE TABLE IF NOT EXISTS templates (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     schema_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    user_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -71,10 +73,25 @@ CREATE TABLE IF NOT EXISTS verified_records (
 
 CREATE INDEX IF NOT EXISTS idx_verified_records_lookup
     ON verified_records (document_type, field_key);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    firebase_uid TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    picture TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_nocase
+    ON users (email COLLATE NOCASE);
 """
 
 
 def get_db() -> sqlite3.Connection:
+    """Return the request-scoped SQLite connection, opening it if needed."""
     if "db" not in g:
         db_path = Path(current_app.config["DATA_DIR"]) / "app.db"
         db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -86,16 +103,19 @@ def get_db() -> sqlite3.Connection:
 
 
 def close_db(_exception: BaseException | None = None) -> None:
+    """Close the request-scoped SQLite connection if one is open."""
     connection = g.pop("db", None)
     if connection is not None:
         connection.close()
 
 
 def init_db() -> None:
+    """Initialize database tables, WAL mode, and schema migrations."""
     db = get_db()
     db.execute("PRAGMA journal_mode = WAL")
     db.executescript(SCHEMA)
     _migrate_jobs(db)
+    _migrate_templates(db)
     db.commit()
 
 
@@ -113,10 +133,12 @@ _JOB_COLUMN_MIGRATIONS = {
     "review_status": "TEXT NOT NULL DEFAULT 'needs_review'",
     "auto_approved": "INTEGER NOT NULL DEFAULT 0",
     "version": "INTEGER NOT NULL DEFAULT 1",
+    "user_id": "INTEGER",
 }
 
 
 def _status_check_allows_ready(table_sql: str) -> bool:
+    """Return whether the jobs table status CHECK constraint permits 'ready'."""
     match = re.search(
         r"CHECK\s*\(\s*[\"'`\[]?status[\"'`\]]?\s+IN\s*\(([^)]*)\)\s*\)",
         table_sql,
@@ -175,6 +197,28 @@ def _migrate_jobs(db: sqlite3.Connection) -> None:
         table["sql"]
     ):
         _rebuild_jobs_table(db)
+    db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user_id ON jobs (user_id)")
+
+
+def _migrate_templates(db: sqlite3.Connection) -> None:
+    """Add user ownership column and index to an existing templates table."""
+    columns = {
+        row["name"]
+        for row in db.execute("PRAGMA table_info(templates)").fetchall()
+    }
+    if "user_id" not in columns:
+        db.execute("ALTER TABLE templates ADD COLUMN user_id INTEGER")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_templates_user_id ON templates (user_id)"
+    )
+
+
+def current_user_id() -> int | None:
+    """Return the signed-in user's ID, or None when user auth is inactive."""
+    user = getattr(g, "user", None)
+    if user and user.get("id") is not None:
+        return int(user["id"])
+    return None
 
 
 def connect_db(data_dir: str | Path) -> sqlite3.Connection:
@@ -189,6 +233,7 @@ def connect_db(data_dir: str | Path) -> sqlite3.Connection:
 
 
 def _now() -> str:
+    """Return the current local timestamp formatted as an ISO string."""
     return datetime.now().isoformat(timespec="seconds")
 
 
@@ -200,16 +245,20 @@ def create_job(
     stored_name: str | None = None,
     processing_mode: str = "offline",
     consent_at: str | None = None,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
+    """Insert a new queued job row and return it as a dictionary."""
     now = _now()
+    owner_id = user_id if user_id is not None else current_user_id()
     db = get_db()
     db.execute(
         """
         INSERT INTO jobs (
             id, file_name, stored_name, file_ext, status, progress, pages,
             created_at, updated_at, is_sample, processing_mode, consent_at,
-            stage, page_current, page_total, error_message, review_status, auto_approved
-        ) VALUES (?, ?, ?, ?, 'queued', 0, 0, ?, ?, 0, ?, ?, 'uploaded', 0, 0, NULL, 'needs_review', 0)
+            stage, page_current, page_total, error_message, review_status,
+            auto_approved, user_id
+        ) VALUES (?, ?, ?, ?, 'queued', 0, 0, ?, ?, 0, ?, ?, 'uploaded', 0, 0, NULL, 'needs_review', 0, ?)
         """,
         (
             job_id,
@@ -220,10 +269,11 @@ def create_job(
             now,
             processing_mode,
             consent_at,
+            owner_id,
         ),
     )
     db.commit()
-    job = get_job(job_id)
+    job = get_job(job_id, user_id=owner_id)
     if job is None:  # pragma: no cover - defensive
         raise RuntimeError("job was not created")
     return job
@@ -271,6 +321,7 @@ def update_job_record(
 
 
 def update_job(job_id: str, **fields: Any) -> None:
+    """Update allowed fields on a job using the request-scoped connection."""
     update_job_record(get_db(), job_id, **fields)
 
 
@@ -278,6 +329,7 @@ def get_job_record(
     connection: sqlite3.Connection,
     job_id: str,
 ) -> dict[str, Any] | None:
+    """Fetch a single job row as a dict using the provided connection."""
     row = connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     return dict(row) if row else None
 
@@ -309,10 +361,12 @@ def recover_pending_jobs() -> list[str]:
 
 
 def _rows(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+    """Convert a list of SQLite rows into plain dictionaries."""
     return [dict(row) for row in rows]
 
 
 def _like_escape(value: str) -> str:
+    """Escape LIKE wildcard characters using '~' as the escape character."""
     return value.replace("~", "~~").replace("%", "~%").replace("_", "~_")
 
 
@@ -321,9 +375,16 @@ def list_jobs(
     search: str | None = None,
     status: str | None = None,
     limit: int = 50,
+    user_id: int | None = None,
 ) -> list[dict[str, Any]]:
+    """Query jobs filtered by optional date, filename search, status, and owner."""
     where: list[str] = []
     params: list[Any] = []
+    owner_id = user_id if user_id is not None else current_user_id()
+
+    if owner_id is not None:
+        where.append("user_id = ?")
+        params.append(owner_id)
 
     if date_str:
         where.append("substr(created_at, 1, 10) = ?")
@@ -346,42 +407,85 @@ def list_jobs(
     return _rows(get_db().execute(sql, params).fetchall())
 
 
-def get_job(job_id: str) -> dict[str, Any] | None:
-    row = get_db().execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+def get_job(job_id: str, user_id: int | None = None) -> dict[str, Any] | None:
+    """Return a single job row by ID scoped to the current user, or None."""
+    owner_id = user_id if user_id is not None else current_user_id()
+    if owner_id is not None:
+        row = get_db().execute(
+            "SELECT * FROM jobs WHERE id = ? AND user_id = ?", (job_id, owner_id)
+        ).fetchone()
+    else:
+        row = get_db().execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     return dict(row) if row else None
 
 
-def get_day_counts(start_date: str, end_date: str) -> dict[str, int]:
-    rows = get_db().execute(
-        """
-        SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS count
-        FROM jobs
-        WHERE substr(created_at, 1, 10) BETWEEN ? AND ?
-        GROUP BY day
-        """,
-        (start_date, end_date),
-    ).fetchall()
+def get_day_counts(
+    start_date: str, end_date: str, user_id: int | None = None
+) -> dict[str, int]:
+    """Return job counts grouped by YYYY-MM-DD within the given date range."""
+    owner_id = user_id if user_id is not None else current_user_id()
+    if owner_id is not None:
+        rows = get_db().execute(
+            """
+            SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS count
+            FROM jobs
+            WHERE user_id = ? AND substr(created_at, 1, 10) BETWEEN ? AND ?
+            GROUP BY day
+            """,
+            (owner_id, start_date, end_date),
+        ).fetchall()
+    else:
+        rows = get_db().execute(
+            """
+            SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS count
+            FROM jobs
+            WHERE substr(created_at, 1, 10) BETWEEN ? AND ?
+            GROUP BY day
+            """,
+            (start_date, end_date),
+        ).fetchall()
     return {row["day"]: row["count"] for row in rows}
 
 
-def get_stats() -> dict[str, Any]:
+def get_stats(user_id: int | None = None) -> dict[str, Any]:
+    """Return aggregate job counts, page totals, average confidence, and templates."""
     db = get_db()
+    owner_id = user_id if user_id is not None else current_user_id()
     status_counts = {status: 0 for status in STATUS_ORDER}
-    for row in db.execute(
-        "SELECT status, COUNT(*) AS count FROM jobs GROUP BY status"
-    ).fetchall():
-        status_counts[row["status"]] = row["count"]
-
-    totals = db.execute(
-        """
-        SELECT
-            COUNT(*) AS total,
-            COALESCE(SUM(pages), 0) AS pages,
-            AVG(confidence) AS avg_confidence
-        FROM jobs
-        """
-    ).fetchone()
-    template_count = db.execute("SELECT COUNT(*) FROM templates").fetchone()[0]
+    if owner_id is not None:
+        for row in db.execute(
+            "SELECT status, COUNT(*) AS count FROM jobs WHERE user_id = ? GROUP BY status",
+            (owner_id,),
+        ).fetchall():
+            status_counts[row["status"]] = row["count"]
+        totals = db.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                COALESCE(SUM(pages), 0) AS pages,
+                AVG(confidence) AS avg_confidence
+            FROM jobs WHERE user_id = ?
+            """,
+            (owner_id,),
+        ).fetchone()
+        template_count = db.execute(
+            "SELECT COUNT(*) FROM templates WHERE user_id = ?", (owner_id,)
+        ).fetchone()[0]
+    else:
+        for row in db.execute(
+            "SELECT status, COUNT(*) AS count FROM jobs GROUP BY status"
+        ).fetchall():
+            status_counts[row["status"]] = row["count"]
+        totals = db.execute(
+            """
+            SELECT
+                COUNT(*) AS total,
+                COALESCE(SUM(pages), 0) AS pages,
+                AVG(confidence) AS avg_confidence
+            FROM jobs
+            """
+        ).fetchone()
+        template_count = db.execute("SELECT COUNT(*) FROM templates").fetchone()[0]
 
     return {
         "total": totals["total"],
@@ -392,7 +496,18 @@ def get_stats() -> dict[str, Any]:
     }
 
 
-def list_templates() -> list[dict[str, Any]]:
+def list_templates(user_id: int | None = None) -> list[dict[str, Any]]:
+    """Return all saved templates for the current user ordered by creation time."""
+    owner_id = user_id if user_id is not None else current_user_id()
+    if owner_id is not None:
+        return _rows(
+            get_db()
+            .execute(
+                "SELECT * FROM templates WHERE user_id = ? ORDER BY created_at DESC, name ASC",
+                (owner_id,),
+            )
+            .fetchall()
+        )
     return _rows(
         get_db()
         .execute("SELECT * FROM templates ORDER BY created_at DESC, name ASC")
@@ -400,15 +515,22 @@ def list_templates() -> list[dict[str, Any]]:
     )
 
 
-def create_template(template_id: str, name: str, schema_json: str) -> dict[str, Any]:
+def create_template(
+    template_id: str,
+    name: str,
+    schema_json: str,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    """Insert a new template row and return it as a dictionary."""
     now = _now()
+    owner_id = user_id if user_id is not None else current_user_id()
     db = get_db()
     db.execute(
         """
-        INSERT INTO templates (id, name, schema_json, created_at)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO templates (id, name, schema_json, created_at, user_id)
+        VALUES (?, ?, ?, ?, ?)
         """,
-        (template_id, name, schema_json, now),
+        (template_id, name, schema_json, now, owner_id),
     )
     db.commit()
     row = db.execute(
@@ -419,15 +541,35 @@ def create_template(template_id: str, name: str, schema_json: str) -> dict[str, 
     return dict(row)
 
 
-def get_template(template_id: str) -> dict[str, Any] | None:
-    row = get_db().execute(
-        "SELECT * FROM templates WHERE id = ?", (template_id,)
-    ).fetchone()
+def get_template(
+    template_id: str, user_id: int | None = None
+) -> dict[str, Any] | None:
+    """Return a single template row by ID scoped to the current user, or None."""
+    owner_id = user_id if user_id is not None else current_user_id()
+    if owner_id is not None:
+        row = get_db().execute(
+            "SELECT * FROM templates WHERE id = ? AND user_id = ?",
+            (template_id, owner_id),
+        ).fetchone()
+    else:
+        row = get_db().execute(
+            "SELECT * FROM templates WHERE id = ?", (template_id,)
+        ).fetchone()
     return dict(row) if row else None
 
 
-def delete_template(template_id: str) -> bool:
-    cursor = get_db().execute("DELETE FROM templates WHERE id = ?", (template_id,))
+def delete_template(template_id: str, user_id: int | None = None) -> bool:
+    """Delete a template by ID scoped to the current user and return success."""
+    owner_id = user_id if user_id is not None else current_user_id()
+    if owner_id is not None:
+        cursor = get_db().execute(
+            "DELETE FROM templates WHERE id = ? AND user_id = ?",
+            (template_id, owner_id),
+        )
+    else:
+        cursor = get_db().execute(
+            "DELETE FROM templates WHERE id = ?", (template_id,)
+        )
     get_db().commit()
     return cursor.rowcount > 0
 
@@ -456,3 +598,128 @@ def set_setting(connection: sqlite3.Connection, key: str, value: str) -> None:
         (key, str(value)),
     )
     connection.commit()
+
+
+def _normalize_user_email(email: Any) -> str:
+    """Normalize an account email address for case-insensitive lookup."""
+    return str(email or "").strip().lower()
+
+
+def get_user_by_id(user_id: Any) -> dict[str, Any] | None:
+    """Return one persisted user by integer primary key, or None."""
+    try:
+        key = int(user_id)
+    except (TypeError, ValueError):
+        return None
+    row = get_db().execute("SELECT * FROM users WHERE id = ?", (key,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_firebase_uid(firebase_uid: str) -> dict[str, Any] | None:
+    """Return one persisted user by Firebase UID, or None."""
+    uid = str(firebase_uid or "").strip()
+    if not uid:
+        return None
+    row = get_db().execute(
+        "SELECT * FROM users WHERE firebase_uid = ?", (uid,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_email(email: str) -> dict[str, Any] | None:
+    """Return one persisted user by case-insensitive email, or None."""
+    normalized = _normalize_user_email(email)
+    if not normalized:
+        return None
+    row = get_db().execute(
+        "SELECT * FROM users WHERE email = ? COLLATE NOCASE", (normalized,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def get_or_create_user(
+    *,
+    firebase_uid: str,
+    email: str,
+    name: str = "",
+    picture: str = "",
+) -> dict[str, Any]:
+    """Create or refresh a user keyed by Firebase UID without duplicates.
+
+    Verified Google emails are unique across accounts: if the email already
+    exists under an older UID, that same row is linked to the current UID
+    instead of inserting a second account.
+    """
+    uid = str(firebase_uid or "").strip()
+    normalized_email = _normalize_user_email(email)
+    clean_name = str(name or "").strip()
+    clean_picture = str(picture or "").strip()
+    if not uid:
+        raise ValueError("firebase_uid is required")
+    if not normalized_email:
+        raise ValueError("email is required")
+
+    db = get_db()
+    now = _now()
+    for attempt in range(2):
+        row = db.execute(
+            "SELECT * FROM users WHERE firebase_uid = ?", (uid,)
+        ).fetchone()
+        if row is None:
+            row = db.execute(
+                "SELECT * FROM users WHERE email = ? COLLATE NOCASE",
+                (normalized_email,),
+            ).fetchone()
+        try:
+            if row is not None:
+                keep_name = clean_name or str(row["name"] or "")
+                keep_picture = clean_picture or str(row["picture"] or "")
+                user_id = row["id"]
+                db.execute(
+                    """
+                    UPDATE users
+                    SET firebase_uid = ?, email = ?, name = ?, picture = ?,
+                        updated_at = ?, last_login_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        uid,
+                        normalized_email,
+                        keep_name,
+                        keep_picture,
+                        now,
+                        now,
+                        user_id,
+                    ),
+                )
+            else:
+                cursor = db.execute(
+                    """
+                    INSERT INTO users (
+                        firebase_uid, email, name, picture, created_at,
+                        updated_at, last_login_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uid,
+                        normalized_email,
+                        clean_name,
+                        clean_picture,
+                        now,
+                        now,
+                        now,
+                    ),
+                )
+                user_id = cursor.lastrowid
+            db.commit()
+            created = db.execute(
+                "SELECT * FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            if created is None:  # pragma: no cover - defensive
+                raise RuntimeError("user was not created")
+            return dict(created)
+        except sqlite3.IntegrityError:
+            db.rollback()
+            if attempt == 1:
+                raise
+    raise RuntimeError("user could not be persisted")  # pragma: no cover

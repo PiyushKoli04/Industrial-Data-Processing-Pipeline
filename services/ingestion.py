@@ -55,10 +55,12 @@ class IngestedPage:
 
     @property
     def word_count(self) -> int:
+        """Return the number of extracted words on this page."""
         return len(self.words)
 
 
 def _normalise_extension(extension: str) -> str:
+    """Lowercase a file extension and strip any leading dot."""
     return (extension or "").lower().lstrip(".")
 
 
@@ -81,6 +83,7 @@ def _image_to_array(image: Image.Image) -> np.ndarray:
 
 
 def _ocr_bgr_from_array(image: np.ndarray) -> np.ndarray:
+    """Convert an RGB image array to BGR for OpenCV while leaving grayscale arrays unchanged."""
     if image.ndim == 2:
         return image
     return cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
@@ -170,6 +173,7 @@ def _word_models(
     width: int,
     height: int,
 ) -> list[dict[str, object]]:
+    """Scale embedded PDF word boxes into clamped pixel coordinates with confidence 1.0."""
     models: list[dict[str, object]] = []
     for x0, y0, x1, y1, text in words:
         clean = (text or "").strip()
@@ -192,6 +196,7 @@ def _word_models(
 
 
 def _page_confidence(words: list[dict[str, object]]) -> float:
+    """Return the mean confidence of a page's word dicts, or 0.0 if empty."""
     if not words:
         return 0.0
     total = sum(float(word["confidence"]) for word in words)
@@ -204,6 +209,7 @@ def _iter_pdf(
     dpi: int,
     max_pages: int,
 ) -> Iterator[IngestedPage]:
+    """Yield ingested PDF pages using embedded text when available and OCR otherwise."""
     try:
         document = fitz.open(path)
     except Exception as exc:
@@ -317,6 +323,7 @@ def _iter_image(
     engine: OcrEngine | None,
     max_pages: int,
 ) -> Iterator[IngestedPage]:
+    """Yield ingested pages by running preprocessing and OCR over each frame of an image."""
     try:
         image = Image.open(path)
     except (UnidentifiedImageError, OSError) as exc:
@@ -416,6 +423,7 @@ def ingest_document(
 
 
 def image_size(image: np.ndarray) -> tuple[int, int]:
+    """Return the (width, height) dimensions of an image array."""
     return int(image.shape[1]), int(image.shape[0])
 
 

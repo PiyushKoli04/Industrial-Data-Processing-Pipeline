@@ -40,6 +40,7 @@ MULTIPART_SLACK_BYTES = 1024 * 1024
 
 
 def create_remote_app(settings: RemoteSettings | None = None) -> FastAPI:
+    """Create and configure the authenticated FastAPI remote processing app."""
     settings = settings or RemoteSettings()
     if not settings.service_token.strip():
         raise RuntimeError(
@@ -53,6 +54,7 @@ def create_remote_app(settings: RemoteSettings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        """Clean up expired uploads on startup and run a background sweeper."""
         store.cleanup_expired()
         if settings.retention_hours <= 0:
             interval = 60.0
@@ -60,6 +62,7 @@ def create_remote_app(settings: RemoteSettings | None = None) -> FastAPI:
             interval = max(5.0, min(settings.retention_hours * 900.0, 300.0))
 
         async def sweep() -> None:
+            """Periodically delete expired upload directories."""
             while True:
                 await asyncio.sleep(interval)
                 store.cleanup_expired()
@@ -86,6 +89,7 @@ def create_remote_app(settings: RemoteSettings | None = None) -> FastAPI:
     app.state.adapter = adapter
 
     def require_token(authorization: str | None = Header(default=None)) -> None:
+        """Verify the Bearer authorization header against the configured token."""
         if not authorization:
             raise HTTPException(
                 status_code=401,
@@ -111,6 +115,7 @@ def create_remote_app(settings: RemoteSettings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def response_headers(request, call_next):
+        """Reject oversized uploads early and attach privacy security headers."""
         if request.url.path == "/v1/process":
             content_length = request.headers.get("content-length")
             if content_length:
@@ -136,10 +141,12 @@ def create_remote_app(settings: RemoteSettings | None = None) -> FastAPI:
 
     @app.get("/health")
     def liveness() -> dict[str, str]:
+        """Return an unauthenticated liveness status."""
         return {"status": "ok"}
 
     @app.get("/v1/health", dependencies=[Depends(require_token)])
     def health() -> dict[str, Any]:
+        """Return authenticated service metadata, limits, and retention settings."""
         return {
             "status": "ok",
             "version": SERVICE_VERSION,
@@ -153,6 +160,7 @@ def create_remote_app(settings: RemoteSettings | None = None) -> FastAPI:
         file: Annotated[UploadFile, File()],
         job_id: Annotated[str | None, Form()] = None,
     ) -> JSONResponse:
+        """Process an uploaded document and return its contract-valid JSON result."""
         store.cleanup_expired()
         try:
             resolved_job_id = resolve_job_id(job_id)
@@ -217,6 +225,7 @@ def create_remote_app(settings: RemoteSettings | None = None) -> FastAPI:
 
 
 def _read_limited(file: UploadFile, max_bytes: int) -> bytes:
+    """Read an uploaded file into memory while enforcing a maximum byte limit."""
     chunks: list[bytes] = []
     total = 0
     while True:

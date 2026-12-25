@@ -12,6 +12,7 @@ from db import get_db  # noqa: E402
 
 
 def stamp(days_ago: int, hour: int, minute: int) -> str:
+    """Build an ISO-8601 timestamp relative to today for sample job rows."""
     day = date.today() - timedelta(days=days_ago)
     return datetime(day.year, day.month, day.day, hour, minute).isoformat(timespec="seconds")
 
@@ -101,6 +102,7 @@ SAMPLES = [
 
 
 def main() -> None:
+    """Seed, reset, or clear sample job records in the application database."""
     app = create_app()
     reset = "--reset" in sys.argv
     clear = "--clear" in sys.argv

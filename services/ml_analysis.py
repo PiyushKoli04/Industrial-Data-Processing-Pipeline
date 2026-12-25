@@ -12,6 +12,7 @@ from services.storage import UnsafePathError, safe_join
 
 
 def analysis_file(data_dir: str | Path, job_id: str) -> Path | None:
+    """Return the safe path for a job's analysis JSON sidecar, or None for invalid IDs."""
     try:
         path = safe_join(
             Path(data_dir) / "results",
@@ -26,6 +27,7 @@ def load_analysis(
     data_dir: str | Path,
     job_id: str,
 ) -> DocumentAnalysis | None:
+    """Load and validate a job's analysis sidecar JSON, returning None if absent or invalid."""
     path = analysis_file(data_dir, job_id)
     if path is None or not path.is_file():
         return None
@@ -41,6 +43,7 @@ def write_analysis(
     job_id: str,
     analysis: DocumentAnalysis,
 ) -> Path:
+    """Atomically write a validated DocumentAnalysis sidecar file for a job."""
     path = analysis_file(data_dir, job_id)
     if path is None:
         raise UnsafePathError("invalid job id for analysis storage")

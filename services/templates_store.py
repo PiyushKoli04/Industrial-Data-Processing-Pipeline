@@ -13,6 +13,7 @@ class TemplateError(ValueError):
 
 
 def _serialise(template: dict[str, Any]) -> dict[str, Any]:
+    """Validate and convert a database template row into a dictionary."""
     try:
         schema = OutputSchema.model_validate_json(template["schema_json"])
     except (KeyError, ValueError):
@@ -26,6 +27,7 @@ def _serialise(template: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_saved_templates() -> list[dict[str, Any]]:
+    """Return all valid saved output templates."""
     templates = []
     for row in list_templates():
         try:
@@ -36,11 +38,13 @@ def list_saved_templates() -> list[dict[str, Any]]:
 
 
 def get_saved_template(template_id: str) -> dict[str, Any] | None:
+    """Return a single saved template by id, or None."""
     row = get_template(template_id)
     return _serialise(row) if row is not None else None
 
 
 def save_schema_template(name: str, schema: OutputSchema) -> dict[str, Any]:
+    """Validate and save a new schema template to the database."""
     cleaned = " ".join((name or "").split()).strip()
     if not cleaned:
         raise TemplateError("Template name is required.")
@@ -56,4 +60,5 @@ def save_schema_template(name: str, schema: OutputSchema) -> dict[str, Any]:
 
 
 def delete_schema_template(template_id: str) -> bool:
+    """Delete a saved template by id and return whether it existed."""
     return delete_template(template_id)

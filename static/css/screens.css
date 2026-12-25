@@ -1589,11 +1589,27 @@
     gap: 2px;
     min-height: 56px;
     padding: 3px;
+    border: 0;
     border-radius: var(--radius-pill);
+    background: transparent;
     color: rgba(255, 255, 255, 0.55);
     font-size: 10px;
     font-weight: 650;
     text-decoration: none;
+  }
+
+  .bottom-nav__form {
+    display: flex;
+    flex: 1;
+    margin: 0;
+  }
+
+  .bottom-nav__item--button {
+    width: 100%;
+    font: inherit;
+    font-size: 10px;
+    font-weight: 650;
+    cursor: pointer;
   }
 
   .bottom-nav__circle {
@@ -3169,6 +3185,83 @@ body {
   background: rgba(255, 255, 255, 0.045);
 }
 
+.rail-account {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--navy-line);
+}
+
+.rail-account__avatar {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.rail-account__avatar--image {
+  object-fit: cover;
+}
+
+.rail-account__copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.rail-account__copy strong {
+  display: block;
+  overflow: hidden;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-account__copy small {
+  display: block;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.46);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-account__form {
+  flex: none;
+  margin: 0;
+}
+
+.rail-account__logout {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.rail-account__logout:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.rail-account__logout .icon {
+  width: 15px;
+  height: 15px;
+}
+
 .rail-mode__label {
   display: block;
   margin-bottom: 6px;
@@ -3725,6 +3818,42 @@ body {
   color: #ffffff;
   font-size: 11.5px;
   font-weight: 700;
+}
+
+.profile-chip--account {
+  padding-right: 4px;
+}
+
+.profile-chip__avatar--image {
+  object-fit: cover;
+}
+
+.profile-chip__form {
+  display: flex;
+  margin: 0;
+}
+
+.profile-chip__signout {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--brand);
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.profile-chip__signout:hover {
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.profile-chip__signout .icon {
+  width: 15px;
+  height: 15px;
 }
 
 .dash-stat-grid {

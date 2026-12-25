@@ -77,6 +77,7 @@ TESSERACT_COMMON_DIRS = [
 
 
 def app_version() -> str:
+    """Read APP_VERSION from app.py, defaulting to 0.0.0 if not found."""
     match = re.search(
         r'^APP_VERSION\s*=\s*"([^"]+)"',
         (ROOT / "app.py").read_text(encoding="utf-8"),
@@ -86,6 +87,7 @@ def app_version() -> str:
 
 
 def dotenv_value(key: str) -> str:
+    """Look up a single stripped value by key from the project .env file."""
     env_file = ROOT / ".env"
     if not env_file.is_file():
         return ""
@@ -97,11 +99,13 @@ def dotenv_value(key: str) -> str:
 
 
 def run(command: list[str], *, env: dict[str, str] | None = None) -> None:
+    """Print and run a subprocess command, raising if it exits non-zero."""
     print("  $", " ".join(str(part) for part in command))
     subprocess.run(command, check=True, env=env)
 
 
 def download(url: str, destination: Path) -> Path:
+    """Download a URL to destination unless a non-empty cached file already exists."""
     if destination.is_file() and destination.stat().st_size > 0:
         print(f"  using cached {destination.name}")
         return destination
@@ -114,6 +118,7 @@ def download(url: str, destination: Path) -> Path:
 
 
 def prepare_runtime(python_embed: Path | None) -> Path:
+    """Set up the embeddable Python runtime directory and its ._pth search paths."""
     runtime = PAYLOAD_DIR / "runtime"
     if runtime.exists():
         shutil.rmtree(runtime)
@@ -154,6 +159,7 @@ def prepare_runtime(python_embed: Path | None) -> Path:
 
 
 def install_dependencies(runtime: Path, with_ocr: bool) -> Path:
+    """Install desktop Python dependencies into the embedded runtime's site-packages."""
     site_packages = runtime / "Lib" / "site-packages"
     requirements = ROOT / "requirements-desktop.txt"
     if not requirements.is_file():
@@ -212,6 +218,7 @@ def prune_runtime(site_packages: Path) -> None:
 
 
 def copy_application() -> None:
+    """Copy application source files, templates, assets, and installer helpers into payload."""
     print("  copying application files")
     for name in APP_ITEMS:
         source = ROOT / name
@@ -237,6 +244,7 @@ def copy_application() -> None:
 
 
 def find_tesseract_dir(explicit: str | None) -> Path:
+    """Locate the directory containing tesseract.exe from explicit path, .env, PATH, or defaults."""
     candidates: list[Path] = []
     if explicit:
         candidates.append(Path(explicit))
@@ -259,6 +267,7 @@ def find_tesseract_dir(explicit: str | None) -> Path:
 
 
 def copy_tesseract(source_dir: Path) -> None:
+    """Bundle Tesseract binaries, DLLs, licenses, and English tessdata into payload."""
     print(f"  bundling Tesseract from {source_dir}")
     destination = PAYLOAD_DIR / "tesseract"
     destination.mkdir(parents=True, exist_ok=True)
@@ -305,6 +314,7 @@ def copy_tesseract(source_dir: Path) -> None:
 
 
 def ocria_model_ready(model_dir: Path) -> bool:
+    """Return True if all required OCRia-nano model files exist in model_dir."""
     model = model_dir / "ocria-nano"
     return all(
         (model / name).is_file()
@@ -313,6 +323,7 @@ def ocria_model_ready(model_dir: Path) -> bool:
 
 
 def install_ocria_model(site_packages: Path) -> None:
+    """Download and verify the OCRia-nano model into the installer payload."""
     model_dir = PAYLOAD_DIR / "models"
     model_dir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
@@ -372,6 +383,7 @@ print(json.dumps([
 
 
 def find_iscc(explicit: str | None) -> Path:
+    """Locate the Inno Setup ISCC.exe compiler executable."""
     candidates: list[Path] = []
     if explicit:
         candidates.append(Path(explicit))
@@ -395,6 +407,7 @@ def find_iscc(explicit: str | None) -> Path:
 
 
 def build_installer(version: str, iscc_path: str | None) -> Path:
+    """Compile the Windows setup executable with Inno Setup and return its path."""
     iscc = find_iscc(iscc_path)
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     print(f"  compiling installer with {iscc}")
@@ -415,6 +428,7 @@ def build_installer(version: str, iscc_path: str | None) -> Path:
 
 
 def make_portable_zip(version: str) -> Path:
+    """Archive the prepared payload directory into a portable ZIP file."""
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     print("  writing portable ZIP")
     archive = DIST_DIR / f"DocuSheet-Portable-{version}.zip"
@@ -425,6 +439,7 @@ def make_portable_zip(version: str) -> Path:
 
 
 def main() -> int:
+    """Parse build flags, assemble the payload, and optionally compile the installer."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default=app_version())
     parser.add_argument(

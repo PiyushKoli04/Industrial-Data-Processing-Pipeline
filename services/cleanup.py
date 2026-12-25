@@ -27,6 +27,7 @@ EXPIRED_ERROR = "Removed after the retention period."
 
 
 def _parse_created_at(value: Any) -> datetime | None:
+    """Parse an ISO-8601 timestamp string, returning None if invalid."""
     try:
         return datetime.fromisoformat(str(value))
     except (TypeError, ValueError):
@@ -169,6 +170,7 @@ def start_cleanup_worker(app: Flask) -> threading.Thread | None:
         return None
 
     def loop() -> None:
+        """Periodically sleep and sweep expired jobs in the background."""
         while True:
             time.sleep(interval * 60)
             try:

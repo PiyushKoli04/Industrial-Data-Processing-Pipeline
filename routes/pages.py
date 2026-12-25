@@ -25,16 +25,19 @@ bp = Blueprint("pages", __name__)
 
 
 def _today_label() -> str:
+    """Format today's date as a human-readable heading string."""
     today = date.today()
     return f"{today.strftime('%A')}, {today.day} {today.strftime('%B')}"
 
 
 def _get_setting(key: str, default: str | None = None) -> str | None:
+    """Read one persisted application setting from the request database."""
     from db import get_setting as _get_setting_direct
     return _get_setting_direct(get_db(), key, default)
 
 
 def _week_days() -> list[dict[str, object]]:
+    """Build daily job count summaries for the trailing seven days."""
     today = date.today()
     start = today - timedelta(days=6)
     counts = get_day_counts(start.isoformat(), today.isoformat())
@@ -58,6 +61,7 @@ def _week_days() -> list[dict[str, object]]:
 
 @bp.get("/")
 def home():
+    """Render the home dashboard with recent jobs and seven-day counts."""
     jobs = list_jobs(limit=50)
     for job in jobs:
         job["doc_type"] = (
@@ -186,6 +190,7 @@ def _job_artifacts(job: dict) -> tuple[dict | None, list[dict]]:
 
 
 def _document_type_meta(result: dict | None) -> dict[str, object]:
+    """Extract formatted document type metadata from a raw result dictionary."""
     payload = (result or {}).get("document_type") or {}
     label = payload.get("label") if isinstance(payload, dict) else "unknown"
     confidence = payload.get("confidence") if isinstance(payload, dict) else None
@@ -198,6 +203,7 @@ def _document_type_meta(result: dict | None) -> dict[str, object]:
 
 @bp.get("/jobs/<job_id>")
 def job_detail(job_id: str):
+    """Render the status and extracted pages detail view for a job."""
     job = get_job(job_id)
     if job is None:
         abort(404)
@@ -249,6 +255,7 @@ def job_detail(job_id: str):
 
 @bp.get("/jobs/<job_id>/review")
 def review(job_id: str):
+    """Render the interactive review workspace for a completed job."""
     job = get_job(job_id)
     if job is None:
         abort(404)
@@ -281,6 +288,7 @@ def review(job_id: str):
 
 @bp.get("/templates")
 def templates():
+    """Render the saved schema templates listing page."""
     rows = list_templates()
     cards = []
     for row in rows:
@@ -306,6 +314,7 @@ def templates():
 
 @bp.get("/stats")
 def stats():
+    """Render aggregate processing statistics and status breakdowns."""
     data = get_stats()
     breakdown = [
         {
@@ -319,6 +328,7 @@ def stats():
 
 
 def _classifier_status() -> str:
+    """Return a short status summary for the document classifier readiness."""
     labels_path = Path(BASE_DIR) / "labels" / "documents.jsonl"
     if not labels_path.is_file():
         return "Rules baseline · no label file"
@@ -335,6 +345,7 @@ def _classifier_status() -> str:
 
 
 def _suggester_status() -> str:
+    """Return a short status summary for the configured schema suggester."""
     source = str(current_app.config.get("SCHEMA_SUGGESTER") or "rules").lower()
     if source == "local":
         model = str(current_app.config.get("LOCAL_LLM_MODEL") or "").strip()
@@ -351,6 +362,7 @@ def _suggester_status() -> str:
 
 @bp.get("/settings")
 def settings():
+    """Render the settings page showing mode, OCR, limits, and diagnostics."""
     tesseract = find_tesseract(current_app.config.get("TESSERACT_CMD") or "")
     backend = str(current_app.config.get("OCR_BACKEND") or "auto").strip().lower()
     backend = backend.replace("_", "-")

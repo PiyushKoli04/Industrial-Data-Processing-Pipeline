@@ -35,7 +35,9 @@ BASE = f"http://127.0.0.1:{PORT}"
 
 
 def attach_console_checks(page, errors: list[str]) -> None:
+    """Record browser console and page errors into the errors list."""
     def record(message) -> None:
+        """Capture console error messages into the errors list."""
         if message.type == "error":
             errors.append(f"console: {message.text}")
 
@@ -44,6 +46,7 @@ def attach_console_checks(page, errors: list[str]) -> None:
 
 
 def no_horizontal_overflow(page) -> None:
+    """Assert that the page has no horizontal scrolling overflow."""
     overflow = page.evaluate(
         "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
     )
@@ -51,6 +54,7 @@ def no_horizontal_overflow(page) -> None:
 
 
 def upload(page, file_name: str) -> None:
+    """Upload a fixture file and wait for its job workspace to reach review status."""
     page.goto(BASE + "/", wait_until="networkidle")
     page.set_input_files("#file-input", str(ROOT / "fixtures" / file_name))
     expect(page.locator("#start-upload")).to_be_visible(timeout=15_000)
@@ -60,6 +64,7 @@ def upload(page, file_name: str) -> None:
 
 
 def run_check(app_errors: list[str]) -> None:
+    """Verify known-type detection, unknown-type routing, and manual schema fallback."""
     with sync_playwright() as p:
         browser = p.chromium.launch(
             channel="chrome",
@@ -134,6 +139,7 @@ def run_check(app_errors: list[str]) -> None:
 
 
 def main() -> int:
+    """Start a temporary Flask server and run the Phase 3 UI verification suite."""
     tesseract_cmd = os.environ.get("TESSERACT_CMD", "")
     if find_tesseract(tesseract_cmd) is None:
         print("Phase 3 UI check skipped: Tesseract is not installed.")

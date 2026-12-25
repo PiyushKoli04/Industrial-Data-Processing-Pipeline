@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 class ModelRegistry:
     def __init__(self, settings: MLSettings | None = None) -> None:
+        """Create lazy LayoutLMv3 and BERT classifiers from ML settings."""
         self.settings = settings or load_ml_settings()
         self.label_config: LabelConfig = load_label_config(
             self.settings.labels_path
@@ -41,9 +42,11 @@ class ModelRegistry:
         self._warmup_lock = threading.Lock()
 
     def classifiers(self) -> tuple[PageClassifier, PageClassifier]:
+        """Return the registered LayoutLMv3 and BERT classifiers."""
         return self.layoutlmv3, self.bert
 
     def status(self) -> dict[str, str]:
+        """Return the current availability status of each registered classifier."""
         return {
             "layoutlmv3": self.layoutlmv3.status,
             "bert": self.bert.status,
@@ -75,6 +78,7 @@ _registry_lock = threading.Lock()
 
 
 def get_registry(settings: MLSettings | None = None) -> ModelRegistry:
+    """Return the process-wide model registry, creating it on first use."""
     global _registry
     if _registry is None:
         with _registry_lock:

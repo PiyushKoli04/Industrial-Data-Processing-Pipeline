@@ -39,6 +39,7 @@ class VerifiedRecord:
     notes: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
+        """Serialize the verified record as a dictionary."""
         return {
             "id": self.id,
             "document_type": self.document_type,
@@ -52,6 +53,7 @@ class VerifiedRecord:
 
 
 def _db_path(data_dir_or_path: str | Path) -> Path:
+    """Resolve a data directory or file path to the SQLite database file."""
     path = Path(data_dir_or_path)
     if path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
         return path
@@ -59,6 +61,7 @@ def _db_path(data_dir_or_path: str | Path) -> Path:
 
 
 def _validate_lookup(document_type: str | None, field_key: str | None) -> None:
+    """Validate optional document type and field key filter arguments."""
     if document_type is not None and document_type not in CANONICAL_LABELS:
         raise VerifiedRecordError("The document type is not supported.")
     if field_key is not None and not FIELD_KEY_PATTERN.fullmatch(field_key):
@@ -70,6 +73,7 @@ def _validate_value(
     field_key: str,
     value: str,
 ) -> str:
+    """Validate and trim a verified record's key fields and value."""
     if document_type not in CANONICAL_LABELS:
         raise VerifiedRecordError("The document type is not supported.")
     if not FIELD_KEY_PATTERN.fullmatch(field_key):
@@ -83,6 +87,7 @@ def _validate_value(
 
 
 def _row_to_record(row: sqlite3.Row) -> VerifiedRecord:
+    """Convert a SQLite row into a VerifiedRecord instance."""
     return VerifiedRecord(
         id=row["id"],
         document_type=row["document_type"],
@@ -236,9 +241,11 @@ class DbVerifiedRecordProvider:
     """Correction-source adapter backed by the app database."""
 
     def __init__(self, data_dir_or_path: str | Path) -> None:
+        """Store the path to the SQLite database."""
         self.path = _db_path(data_dir_or_path)
 
     def find(self, document_type: str, field_key: str) -> list[VerifiedRecord]:
+        """Return verified records matching the document type and field key."""
         return list_verified_records(
             self.path,
             document_type=document_type,

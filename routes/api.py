@@ -104,10 +104,12 @@ def _unique_sheet_name(base: str, used: set[str]) -> str:
 
 
 def _json_error(message: str, status: int = 400):
+    """Return a JSON error response with the given message and HTTP status."""
     return jsonify({"error": message}), status
 
 
 def _tesseract_check() -> dict[str, str]:
+    """Check whether Tesseract is installed and has the configured language data."""
     configured = (current_app.config.get("TESSERACT_CMD") or "").strip()
     binary = find_tesseract(configured)
     if binary is None:
@@ -162,6 +164,7 @@ def _tesseract_check() -> dict[str, str]:
 
 
 def _ocria_check(required: bool = False) -> dict[str, str]:
+    """Report availability of the OCRia-nano handwriting model."""
     available, detail = ocria_model_status()
     if available:
         return {
@@ -179,6 +182,7 @@ def _ocria_check(required: bool = False) -> dict[str, str]:
 
 
 def _suggester_check() -> dict[str, str]:
+    """Report configuration status for the selected schema suggester backend."""
     source = str(current_app.config.get("SCHEMA_SUGGESTER") or "rules").lower()
     if source not in {"rules", "local", "hosted"}:
         return {
@@ -234,6 +238,7 @@ def _suggester_check() -> dict[str, str]:
 
 
 def _remote_adapter() -> RemoteAdapter:
+    """Build a RemoteAdapter from the current Flask configuration."""
     return RemoteAdapter(
         base_url=str(current_app.config.get("REMOTE_SERVICE_URL") or ""),
         token=str(current_app.config.get("REMOTE_SERVICE_TOKEN") or ""),
@@ -248,6 +253,7 @@ def _remote_adapter() -> RemoteAdapter:
 
 
 def _remote_check(mode: str) -> dict[str, str]:
+    """Check configuration and live health of the connected remote service."""
     remote = remote_configuration()
     if not remote["configured"]:
         return {
@@ -287,6 +293,7 @@ def _remote_check(mode: str) -> dict[str, str]:
 
 
 def health_snapshot() -> dict[str, object]:
+    """Collect database, storage, font, OCR, suggester, and remote health checks."""
     checks: list[dict[str, str]] = []
     mode = current_processing_mode()
     remote = remote_configuration()
@@ -377,6 +384,7 @@ def health_snapshot() -> dict[str, object]:
 
 @bp.get("/jobs")
 def jobs():
+    """List jobs filtered by optional date, search text, and status."""
     date_param = (request.args.get("date") or "").strip()
     search = (request.args.get("search") or "").strip()
 
@@ -405,11 +413,13 @@ def jobs():
 
 @bp.get("/health")
 def health():
+    """Return the JSON health snapshot for the application."""
     return jsonify(health_snapshot())
 
 
 @bp.get("/remote/health")
 def remote_health():
+    """Probe the configured remote processing service and return its health."""
     remote = remote_configuration()
     if not remote["configured"]:
         return _json_error(str(remote["reason"]), 400)
@@ -440,6 +450,7 @@ def remote_health():
 
 @bp.post("/settings/mode")
 def update_processing_mode():
+    """Switch the persisted processing mode between offline and online."""
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return _json_error("Send a JSON object containing a mode.")
@@ -468,6 +479,7 @@ def update_processing_mode():
 
 
 def _job_stage(job: dict) -> str:
+    """Return a human-readable processing stage description for a job."""
     mode = str(job.get("processing_mode") or "offline")
     if job["status"] == "queued":
         return "Waiting for the worker"
@@ -494,6 +506,7 @@ def _job_stage(job: dict) -> str:
 
 
 def _result_json(job: dict):
+    """Load the raw JSON result dict for a job, or None if unavailable."""
     result_path = job.get("result_path")
     if not result_path:
         return None
@@ -510,10 +523,12 @@ def _result_json(job: dict):
 
 
 def _load_document(job: dict) -> DocumentResult | None:
+    """Load and validate the DocumentResult model for a job."""
     return load_result(current_app.config["DATA_DIR"], job)
 
 
 def _available_sources(result: DocumentResult) -> tuple[list[dict], list[dict]]:
+    """Summarize extracted fields and tables available for schema mapping."""
     fields: dict[str, dict] = {}
     for page in result.pages:
         for field_value in page.fields:
@@ -544,6 +559,7 @@ def _available_sources(result: DocumentResult) -> tuple[list[dict], list[dict]]:
 
 
 def _suggestion_payload(result: DocumentResult) -> dict | None:
+    """Load and validate the saved schema suggestion sidecar for a document."""
     record = load_suggestion(current_app.config["DATA_DIR"], result.job_id)
     if record is None:
         return None
@@ -563,6 +579,7 @@ def _suggestion_payload(result: DocumentResult) -> dict | None:
 
 
 def _current_imputations(result: DocumentResult) -> list[dict]:
+    """Load imputation records for a job and prune any that are stale."""
     data_dir = current_app.config["DATA_DIR"]
     records = load_imputations(data_dir, result.job_id)
     pruned = prune_stale_imputations(result, records)
@@ -572,6 +589,7 @@ def _current_imputations(result: DocumentResult) -> list[dict]:
 
 
 def _imputation_payload(result: DocumentResult) -> dict:
+    """Build the missing numeric values and applied imputations payload."""
     return {
         "missing_values": detect_missing_numeric_values(result),
         "imputations": _current_imputations(result),
@@ -583,6 +601,7 @@ def _validation_payload(
     schema: OutputSchema | None,
     version: int | None = None,
 ) -> dict:
+    """Build the combined schema, records, issues, and imputation review payload."""
     available_fields, available_tables = _available_sources(result)
     suggestion = _suggestion_payload(result)
     if schema is not None:
@@ -650,6 +669,7 @@ def _validation_payload(
 
 
 def _error_json(message: str, status: int = 400, details: str | None = None):
+    """Return a JSON error response with optional validation details."""
     body = {"error": message}
     if details:
         body["details"] = details
@@ -658,6 +678,7 @@ def _error_json(message: str, status: int = 400, details: str | None = None):
 
 @bp.put("/jobs/<job_id>/records")
 def update_records(job_id: str):
+    """Apply manual field and table cell edits to a job with version checking."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -757,6 +778,7 @@ def update_records(job_id: str):
 
 @bp.get("/jobs/<job_id>/imputation")
 def get_job_imputation(job_id: str):
+    """Return missing numeric values and applied imputations for a job."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -768,6 +790,7 @@ def get_job_imputation(job_id: str):
 
 @bp.post("/jobs/<job_id>/imputation")
 def apply_job_imputation(job_id: str):
+    """Apply user-supplied fills for missing numeric values in a job."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -808,6 +831,7 @@ def apply_job_imputation(job_id: str):
 
 @bp.get("/jobs/<job_id>/validate")
 def validate_job(job_id: str):
+    """Validate a job's extracted result against its current schema."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -819,6 +843,7 @@ def validate_job(job_id: str):
 
 @bp.get("/settings")
 def get_settings():
+    """Return persisted UI settings as JSON."""
     return jsonify({
         "auto_approve": get_setting(get_db(), "auto_approve", "0"),
     })
@@ -826,6 +851,7 @@ def get_settings():
 
 @bp.put("/settings")
 def update_settings():
+    """Persist a boolean application setting."""
     payload = request.get_json(silent=True) or {}
     key = payload.get("key")
     value = payload.get("value")
@@ -838,6 +864,7 @@ def update_settings():
 
 @bp.post("/jobs/<job_id>/schema")
 def save_job_schema(job_id: str):
+    """Validate and save an approved output schema for a job."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -867,6 +894,7 @@ def save_job_schema(job_id: str):
 
 @bp.get("/jobs/<job_id>/export.xlsx")
 def export_job(job_id: str):
+    """Generate and download the Excel workbook for an approved job."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -920,12 +948,14 @@ def export_job(job_id: str):
 
 @bp.get("/templates")
 def templates_list():
+    """List all saved schema templates."""
     templates = list_saved_templates()
     return jsonify({"templates": templates, "count": len(templates)})
 
 
 @bp.get("/jobs/<job_id>/templates/match")
 def job_template_matches(job_id: str):
+    """Rank saved templates by how well they match a job's extracted data."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -943,6 +973,7 @@ def job_template_matches(job_id: str):
 
 @bp.get("/templates/<template_id>")
 def template_detail(template_id: str):
+    """Return a single saved schema template by ID."""
     try:
         template = get_saved_template(template_id)
     except TemplateError as exc:
@@ -954,6 +985,7 @@ def template_detail(template_id: str):
 
 @bp.post("/templates")
 def templates_create():
+    """Validate and save a new reusable schema template."""
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return _json_error("Send a JSON object containing a template name and schema.")
@@ -973,6 +1005,7 @@ def templates_create():
 
 @bp.delete("/templates/<template_id>")
 def templates_delete(template_id: str):
+    """Delete a saved schema template by ID."""
     if not delete_schema_template(template_id):
         return _json_error("Template not found.", 404)
     return jsonify({"deleted": True})
@@ -1002,6 +1035,7 @@ def _discard_upload(upload_dir: Path | None) -> None:
 
 @bp.post("/documents")
 def upload_documents():
+    """Validate, store, and enqueue up to MAX_FILES_PER_UPLOAD uploaded files."""
     files = request.files.getlist("files")
     if not files:
         return _json_error("No files were uploaded.", 400)
@@ -1140,6 +1174,7 @@ def _requeue_job(job: dict, *, processing_mode: str | None = None) -> dict:
 
 @bp.post("/jobs/<job_id>/retry")
 def retry_job(job_id: str):
+    """Requeue a failed job using its existing stored upload."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -1155,6 +1190,7 @@ def retry_job(job_id: str):
 
 @bp.post("/jobs/<job_id>/fallback")
 def fallback_job(job_id: str):
+    """Requeue a failed online job to run locally in offline mode."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -1170,6 +1206,7 @@ def fallback_job(job_id: str):
 
 @bp.get("/jobs/<job_id>")
 def job_status(job_id: str):
+    """Return status, stage, and endpoint links for a single job."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -1188,6 +1225,7 @@ def job_status(job_id: str):
 
 @bp.get("/jobs/<job_id>/result")
 def job_result(job_id: str):
+    """Return the raw extracted JSON result for a completed job."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -1202,6 +1240,7 @@ def job_result(job_id: str):
 
 @bp.get("/jobs/<job_id>/pages/<int:page_number>")
 def job_page(job_id: str, page_number: int):
+    """Serve the PNG preview or thumbnail image for a job page."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -1230,6 +1269,7 @@ def job_page(job_id: str, page_number: int):
 
 @bp.get("/jobs/<job_id>/analysis")
 def job_analysis(job_id: str):
+    """Return the saved ML analysis sidecar for a job."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -1241,6 +1281,7 @@ def job_analysis(job_id: str):
 
 @bp.post("/jobs/<job_id>/analysis")
 def run_job_analysis(job_id: str):
+    """Call the ML service to analyze a job's OCR result and save the output."""
     job = get_job(job_id)
     if job is None:
         return _json_error("Job not found.", 404)
@@ -1269,6 +1310,7 @@ def run_job_analysis(job_id: str):
 
 @bp.get("/verified-records")
 def verified_records_list():
+    """List verified records filtered by optional document type and field key."""
     document_type = (request.args.get("document_type") or "").strip() or None
     field_key = (request.args.get("field_key") or "").strip() or None
     try:
@@ -1284,6 +1326,7 @@ def verified_records_list():
 
 @bp.post("/verified-records")
 def verified_records_create():
+    """Create a new verified record entry from the request JSON payload."""
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return _json_error("A JSON object is required.", 400)
@@ -1316,6 +1359,7 @@ def verified_records_create():
 
 @bp.delete("/verified-records/<record_id>")
 def verified_records_delete(record_id: str):
+    """Delete a verified record by ID."""
     deleted = delete_verified_record(
         current_app.config["DATA_DIR"],
         record_id,

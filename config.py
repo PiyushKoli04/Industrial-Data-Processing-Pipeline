@@ -20,6 +20,24 @@ class Settings(BaseSettings):
     display_name: str = "Navin"
     secret_key: str = "docu-sheet-local-dev-change-me"
     site_password: str = ""
+
+    # Firebase Authentication (Google Sign-In). Disabled by default so local
+    # desktop/offline use and the existing SITE_PASSWORD gate keep working.
+    firebase_auth_enabled: bool = False
+    firebase_api_key: str = ""
+    firebase_auth_domain: str = ""
+    firebase_project_id: str = ""
+    firebase_app_id: str = ""
+    firebase_storage_bucket: str = ""
+    firebase_messaging_sender_id: str = ""
+    firebase_measurement_id: str = ""
+    firebase_service_account_json: str = ""
+    firebase_service_account_file: str = ""
+    firebase_client_email: str = ""
+    firebase_private_key: str = ""
+    allowed_emails: str = ""
+    allowed_email_domains: str = ""
+
     data_dir: Path = BASE_DIR / "data"
     app_mode: str = "offline"
     max_upload_mb: int = 50
@@ -71,4 +89,5 @@ class Settings(BaseSettings):
 
 
 def load_settings() -> Settings:
+    """Load application settings from environment variables and .env."""
     return Settings()

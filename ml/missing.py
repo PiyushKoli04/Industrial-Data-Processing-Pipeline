@@ -19,10 +19,12 @@ from .schemas import MissingField
 
 
 def _is_empty(value: Any) -> bool:
+    """Return True when a value is None or a blank string."""
     return value is None or (isinstance(value, str) and not value.strip())
 
 
 def _display_value(field_value: FieldValue) -> Any:
+    """Return the first non-empty parsed or raw value for display."""
     if not _is_empty(field_value.value):
         return field_value.value
     if not _is_empty(field_value.raw_value):
@@ -55,6 +57,7 @@ def _normalise_observation(
 
 
 def _value_key(value: Any) -> str:
+    """Return a canonical comparison key for detecting conflicting field values."""
     if isinstance(value, str):
         return value.strip().casefold()
     return repr(value)
@@ -64,6 +67,7 @@ def _observations(
     pages: Sequence[PageResult],
     spec: FieldSpec,
 ) -> list[tuple[int, FieldValue]]:
+    """Collect all extracted field observations matching a field spec across pages."""
     found: list[tuple[int, FieldValue]] = []
     for page in pages:
         for field_value in page.fields:
@@ -73,6 +77,7 @@ def _observations(
 
 
 def _missing_message(spec: FieldSpec) -> str:
+    """Build the default message for a missing required or optional field."""
     return (
         "Required field is not present."
         if spec.required

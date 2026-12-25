@@ -46,6 +46,26 @@
     </nav>
 
     <div class="rail-foot">
+      {% if firebase_auth_enabled and current_user %}
+        {% set account_name = current_user.name or current_user.email %}
+        <div class="rail-account">
+          {% if current_user.picture %}
+            <img class="rail-account__avatar rail-account__avatar--image" src="{{ current_user.picture }}" alt="" referrerpolicy="no-referrer">
+          {% else %}
+            <span class="rail-account__avatar" aria-hidden="true">{{ account_name[:1]|upper }}</span>
+          {% endif %}
+          <span class="rail-account__copy">
+            <strong>{{ account_name }}</strong>
+            <small>{{ current_user.email }}</small>
+          </span>
+          <form class="rail-account__form" action="{{ url_for('auth.logout') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="rail-account__logout" type="submit" title="Sign out" aria-label="Sign out">
+              <svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg>
+            </button>
+          </form>
+        </div>
+      {% endif %}
       <div class="rail-mode">
         <span class="rail-mode__label">Processing mode</span>
         <div class="mode-switch" role="group" aria-label="Processing mode">
@@ -90,4 +110,13 @@
     <span class="bottom-nav__circle"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></span>
     <span>Settings</span>
   </a>
+  {% if firebase_auth_enabled and current_user %}
+    <form class="bottom-nav__form" action="{{ url_for('auth.logout') }}" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="bottom-nav__item bottom-nav__item--button" type="submit">
+        <span class="bottom-nav__circle"><svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg></span>
+        <span>Sign out</span>
+      </button>
+    </form>
+  {% endif %}
 </nav>

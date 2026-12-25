@@ -57,6 +57,7 @@ def enqueue_job(app: Flask, job_id: str) -> None:
 
 
 def _run_guarded(app: Flask, job_id: str) -> None:
+    """Run a job and always remove it from the active set."""
     try:
         process_job(app, job_id)
     finally:
@@ -65,6 +66,7 @@ def _run_guarded(app: Flask, job_id: str) -> None:
 
 
 def _confidence(pages: list[PageResult]) -> float | None:
+    """Compute the mean word confidence across all pages, or None."""
     confidence_values = [
         word.confidence for page in pages for word in page.words
     ]
@@ -79,6 +81,7 @@ def _confidence(pages: list[PageResult]) -> float | None:
 
 
 def _write_json(path: Path, payload: Any) -> None:
+    """Atomically write a JSON payload to the target path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(
@@ -125,10 +128,12 @@ def _process_offline(
     source_path: Path,
     job: dict[str, Any],
 ) -> OfflineProcessingOutcome:
+    """Run the local offline OCR adapter for a job."""
     adapter = OfflineAdapter(app.config)
     pages_dir = safe_job_dir(app.config["PATHS"]["pages"], job_id)
 
     def on_progress(done: int, total: int) -> None:
+        """Update job progress and stage as pages finish processing."""
         total = max(1, total)
         pct = min(88, 10 + int(78 * done / total))
         stage = "reading" if pct < 50 else "extracting"
@@ -171,6 +176,7 @@ def _process_online(
     source_path: Path,
     job: dict[str, Any],
 ) -> OfflineProcessingOutcome:
+    """Run the remote processing adapter and render local previews."""
     adapter = RemoteAdapter(
         base_url=str(app.config.get("REMOTE_SERVICE_URL") or ""),
         token=str(app.config.get("REMOTE_SERVICE_TOKEN") or ""),

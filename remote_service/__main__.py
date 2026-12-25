@@ -10,6 +10,7 @@ from remote_service.settings import RemoteSettings
 
 
 def main() -> None:
+    """Run the remote processing FastAPI service with Uvicorn."""
     settings = RemoteSettings()
     # Locally the service binds to loopback and a reverse proxy terminates TLS.
     # On Render it must bind 0.0.0.0 and use Render's assigned PORT.

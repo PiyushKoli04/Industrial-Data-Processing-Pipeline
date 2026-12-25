@@ -27,6 +27,7 @@ SERVICE_VERSION = "0.7.0"
 
 
 def _configure_logging(level: str) -> None:
+    """Configure root logging with the requested log level."""
     numeric = getattr(logging, str(level).upper(), logging.INFO)
     root = logging.getLogger()
     if not root.handlers:
@@ -43,8 +44,16 @@ def create_ml_app(
     *,
     analyzer: DocumentAnalyzer | None = None,
 ) -> FastAPI:
+    """Create and configure the FastAPI ML analysis service."""
     settings = settings or load_ml_settings()
     _configure_logging(settings.log_level)
+    if (
+        not settings.service_token.strip()
+        and settings.host.strip().lower() not in {"127.0.0.1", "localhost", "::1"}
+    ):
+        raise RuntimeError(
+            "ML_SERVICE_TOKEN is required when ML_HOST is not loopback."
+        )
     injected = analyzer is not None
     if analyzer is None:
         analyzer = build_analyzer(settings)
@@ -52,6 +61,7 @@ def create_ml_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        """Warm up ML models and log service readiness at startup."""
         if not injected:
             from ml.models.registry import get_registry
 
@@ -82,6 +92,7 @@ def create_ml_app(
     app.state.analyzer = analyzer
 
     def require_token(authorization: str | None = Header(default=None)) -> None:
+        """Verify the Bearer token when ML_SERVICE_TOKEN is configured."""
         expected = settings.service_token.strip()
         if not expected:
             return
@@ -110,6 +121,7 @@ def create_ml_app(
 
     @app.middleware("http")
     async def limit_request_size(request, call_next):
+        """Reject POST /v1/analyze requests whose Content-Length exceeds the limit."""
         if request.method == "POST" and request.url.path == "/v1/analyze":
             content_length = request.headers.get("content-length")
             if content_length:
@@ -126,6 +138,7 @@ def create_ml_app(
 
     @app.get("/")
     def index() -> dict[str, object]:
+        """Return basic service info and available endpoints."""
         return {
             "service": "docu-sheet-ml",
             "version": SERVICE_VERSION,
@@ -138,6 +151,7 @@ def create_ml_app(
 
     @app.get("/health")
     def health() -> dict[str, object]:
+        """Return service status, device, and loaded model statuses."""
         return {
             "status": "ok",
             "service": "docu-sheet-ml",
@@ -156,6 +170,7 @@ def create_ml_app(
         result: DocumentResult,
         _authorized: None = Depends(require_token),
     ) -> DocumentAnalysis:
+        """Run ML analysis on an OCR DocumentResult and return the analysis."""
         started = time.perf_counter()
         try:
             analysis = analyzer.analyze(result)
@@ -179,4 +194,5 @@ def create_ml_app(
 
 
 def app() -> FastAPI:  # pragma: no cover - uvicorn factory entrypoint
+    """Return a configured ML FastAPI app instance for Uvicorn factory mode."""
     return create_ml_app()

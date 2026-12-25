@@ -10,6 +10,7 @@ from services.storage import JOB_ID_PATTERN, UnsafePathError, safe_join
 
 
 def suggestion_path(data_dir: str | Path, job_id: str) -> Path:
+    """Return the validated path for a job's schema suggestion JSON."""
     if not JOB_ID_PATTERN.fullmatch(job_id or ""):
         raise UnsafePathError("invalid job id")
     return safe_join(Path(data_dir), "results", f"{job_id}.suggestion.json")
@@ -20,6 +21,7 @@ def write_suggestion(
     job_id: str,
     record: SuggestionRecord,
 ) -> Path | None:
+    """Atomically persist a job's schema suggestion record to disk."""
     try:
         path = suggestion_path(data_dir, job_id)
     except UnsafePathError:
@@ -42,6 +44,7 @@ def load_suggestion(
     data_dir: str | Path,
     job_id: str,
 ) -> SuggestionRecord | None:
+    """Load and validate a job's stored suggestion record, or return None."""
     try:
         path = suggestion_path(data_dir, job_id)
     except UnsafePathError:

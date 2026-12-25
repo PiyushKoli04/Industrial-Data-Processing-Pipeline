@@ -34,12 +34,14 @@ SUPPORTED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 
 
 def _load_existing(labels_path: Path, dataset_root: Path) -> list[DocumentLabel]:
+    """Load existing labels from JSONL, or return an empty list if the file is absent."""
     if not labels_path.is_file():
         return []
     return load_labels(labels_path, dataset_root, require_files=False)
 
 
 def _print_support(labels: list[DocumentLabel]) -> None:
+    """Print total, verified, and required label counts per document type."""
     support = support_counts(labels)
     print(
         f"Labels: {support.total_count} document(s), "
@@ -57,6 +59,7 @@ def _print_support(labels: list[DocumentLabel]) -> None:
 
 
 def _print_unlabelled(dataset_root: Path, labels: list[DocumentLabel]) -> None:
+    """List supported document files under dataset_root that do not yet have a label."""
     labelled = {label.path for label in labels}
     files = sorted(
         path.relative_to(dataset_root).as_posix()
@@ -75,6 +78,7 @@ def _print_unlabelled(dataset_root: Path, labels: list[DocumentLabel]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse CLI arguments to list, add, update, or remove document labels."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", nargs="?", help="file to label, relative to the dataset root")
     parser.add_argument("--label", choices=DOCUMENT_TYPES, help="document type")

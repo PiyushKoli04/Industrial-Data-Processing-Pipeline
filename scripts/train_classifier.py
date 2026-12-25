@@ -48,6 +48,7 @@ DEFAULT_REPORT = ROOT / "data" / "reports" / "phase3-training.json"
 
 
 def _print_support(readiness) -> None:
+    """Print total, verified, and required sample counts for each document type."""
     print(
         f"  {'type':<20} {'total':>7} {'verified':>9} {'required':>9}  status"
     )
@@ -67,6 +68,7 @@ def _print_support(readiness) -> None:
 
 
 def _document_text(path: Path, settings, engine) -> str:
+    """Validate, ingest, and join all extracted page text for one training document."""
     extension = path.suffix.lower().lstrip(".")
     validate_document_file(
         path,
@@ -85,6 +87,7 @@ def _document_text(path: Path, settings, engine) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Check the verified-sample gate and train the TF-IDF classifier if ready."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--labels", type=Path, default=DEFAULT_LABELS)
     parser.add_argument(

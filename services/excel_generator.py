@@ -30,6 +30,7 @@ NUMBER_FORMATS = {
 
 
 def _display_length(value: Any) -> int:
+    """Return the approximate rendered character width of a cell value."""
     if value is None:
         return 0
     if isinstance(value, (date, datetime)):
@@ -38,6 +39,7 @@ def _display_length(value: Any) -> int:
 
 
 def _excel_value(value: Any, data_type: str) -> Any:
+    """Convert a mapped cell value into the Python type expected by openpyxl."""
     if value is None or value == "":
         return None
     if data_type == "text":
@@ -64,6 +66,7 @@ def _excel_value(value: Any, data_type: str) -> Any:
 
 
 def _write_header(sheet, headers: Iterable[str]) -> None:
+    """Write and style the header row at row 1 of a worksheet."""
     for index, header in enumerate(headers, start=1):
         cell = sheet.cell(row=1, column=index, value=header)
         cell.fill = HEADER_FILL
@@ -74,6 +77,7 @@ def _write_header(sheet, headers: Iterable[str]) -> None:
 
 
 def _set_widths(sheet, headers: list[str], rows: list[list[Any]]) -> None:
+    """Auto-size worksheet column widths clamped between 10 and 48 characters."""
     for index, header in enumerate(headers, start=1):
         lengths = [_display_length(header)]
         for row in rows:
@@ -84,6 +88,7 @@ def _set_widths(sheet, headers: list[str], rows: list[list[Any]]) -> None:
 
 
 def _issue_maps(report: dict[str, Any]) -> tuple[dict[tuple[str, int, str], list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Index validation issues by (sheet, row, column_key) and return the flat list."""
     by_cell: dict[tuple[str, int, str], list[dict[str, Any]]] = {}
     all_issues: list[dict[str, Any]] = []
     for issue in report.get("issues", []):
@@ -100,6 +105,7 @@ def _render_sheet(
     issue_map: dict[tuple[str, int, str], list[dict[str, Any]]],
     low_confidence_threshold: float,
 ) -> None:
+    """Populate a single data worksheet with values, formats, highlights, and comments."""
     sheet = workbook.create_sheet(title=sheet_spec.name)
     headers = [column.header for column in sheet_spec.columns]
     _write_header(sheet, headers)
@@ -146,6 +152,7 @@ def _render_sheet(
 
 
 def _review_sheet_name(workbook: Workbook, schema: OutputSchema) -> str:
+    """Choose a unique name for the Review Required worksheet."""
     used = {sheet.name.strip().lower() for sheet in schema.sheets}
     candidate = "Review Required"
     counter = 2
@@ -156,6 +163,7 @@ def _review_sheet_name(workbook: Workbook, schema: OutputSchema) -> str:
 
 
 def _unique_sheet_name(workbook: Workbook, base: str) -> str:
+    """Return a sheet title derived from base that does not collide with existing sheets."""
     used = {title.strip().lower() for title in workbook.sheetnames}
     candidate = base
     counter = 2
@@ -170,6 +178,7 @@ def _render_imputation_sheet(
     result: DocumentResult,
     imputations: list[dict[str, Any]],
 ) -> None:
+    """Append an audit worksheet listing all manually or statistically filled values."""
     sheet = workbook.create_sheet(title=_unique_sheet_name(workbook, "Filled Values"))
     headers = [
         "Source File",
@@ -230,6 +239,7 @@ def _render_review_sheet(
     issues: list[dict[str, Any]],
     schema: OutputSchema,
 ) -> None:
+    """Append a Review Required worksheet detailing validation issues if any exist."""
     if not issues:
         return
     sheet = workbook.create_sheet(title=_review_sheet_name(workbook, schema))
@@ -282,6 +292,7 @@ def build_workbook(
     report: dict[str, Any],
     low_confidence_threshold: float = 0.75,
 ) -> Workbook:
+    """Build an in-memory openpyxl workbook containing data, review, and imputation sheets."""
     workbook = Workbook()
     workbook.remove(workbook.active)
     workbook.properties.title = f"{result.file_name} export"
@@ -315,6 +326,7 @@ def export_workbook(
     report: dict[str, Any],
     low_confidence_threshold: float = 0.75,
 ) -> Path:
+    """Atomically write the generated Excel workbook to the target path."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")

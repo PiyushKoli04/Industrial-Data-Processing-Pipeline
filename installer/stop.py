@@ -16,11 +16,13 @@ _ORIGINAL_URLOPEN = urllib.request.urlopen
 
 
 def runtime_root() -> Path:
+    """Return the per-user writable folder holding DocuSheet state."""
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     return Path(base) / APP_TITLE
 
 
 def _healthz_ok(response) -> bool:
+    """Return True if an HTTP response reports HTTP 200 and status ok."""
     status = getattr(response, "status", None)
     if status is None:
         getcode = getattr(response, "getcode", None)
@@ -63,6 +65,7 @@ def _is_docusheet_server(port: int, timeout: float = 1.5) -> bool:
 
 
 def stop_server() -> int:
+    """Terminate a verified running DocuSheet desktop server and clear its state."""
     state_file = runtime_root() / "run" / "server.json"
     try:
         state = json.loads(state_file.read_text(encoding="utf-8"))

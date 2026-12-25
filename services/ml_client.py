@@ -29,6 +29,7 @@ def analyze_result(
     token: str = "",
     timeout: int = 120,
 ) -> DocumentAnalysis:
+    """Send an OCR result to the ML analysis service and validate the returned DocumentAnalysis."""
     base_url = (service_url or "").strip().rstrip("/")
     if not base_url:
         raise MLAnalysisClientError(
@@ -88,6 +89,7 @@ def analyze_result(
 
 
 def _error_detail(response: httpx.Response) -> str | None:
+    """Extract a truncated error detail string from an HTTP JSON response, if present."""
     try:
         payload = response.json()
     except ValueError:

@@ -21,7 +21,9 @@ SHOTS.mkdir(parents=True, exist_ok=True)
 
 
 def attach_console_checks(page, errors: list[str]) -> None:
+    """Record unexpected browser console and page errors into the errors list."""
     def record(message) -> None:
+        """Filter console messages and capture non-expected error entries."""
         if message.type != "error":
             return
         # The damaged-PDF check deliberately triggers one 400 from /api/documents.
@@ -34,6 +36,7 @@ def attach_console_checks(page, errors: list[str]) -> None:
 
 
 def no_horizontal_overflow(page) -> None:
+    """Assert that the page has no horizontal scrolling overflow."""
     overflow = page.evaluate(
         "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
     )
@@ -41,6 +44,7 @@ def no_horizontal_overflow(page) -> None:
 
 
 def upload_files(page, files: list[Path]) -> None:
+    """Upload the given files on the home page and wait for navigation to a job."""
     page.goto(f"{BASE}/", wait_until="networkidle")
     page.set_input_files("#file-input", [str(path) for path in files])
     expect(page.locator("#start-upload")).to_be_visible()
@@ -49,11 +53,13 @@ def upload_files(page, files: list[Path]) -> None:
 
 
 def wait_for_workspace(page) -> None:
+    """Wait until the job workspace is visible and processing reaches review status."""
     expect(page.locator(".job-workspace")).to_be_visible(timeout=240_000)
     expect(page.locator("[data-job-status='review']")).to_have_count(1)
 
 
 def main() -> int:
+    """Run the headless Phase 1 UI verification suite against a running server."""
     errors: list[str] = []
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True, args=["--disable-gpu", "--no-sandbox"])

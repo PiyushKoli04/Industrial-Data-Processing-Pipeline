@@ -16,11 +16,13 @@ MODE_SETTING_KEY = "processing_mode"
 
 
 def env_processing_mode() -> str:
+    """Return the default processing mode from app configuration."""
     value = str(current_app.config.get("APP_MODE") or "offline").strip().lower()
     return value if value in VALID_MODES else "offline"
 
 
 def current_processing_mode() -> str:
+    """Return the active processing mode, falling back to offline if unconfigured."""
     try:
         stored = get_setting(get_db(), MODE_SETTING_KEY)
     except Exception:  # noqa: BLE001 - database checks own their errors
@@ -42,6 +44,7 @@ def current_processing_mode() -> str:
 
 
 def save_processing_mode(mode: str) -> None:
+    """Persist the selected processing mode in SQLite."""
     selected = str(mode or "").strip().lower()
     if selected not in VALID_MODES:
         raise ValueError("Processing mode must be Standard or Connected.")
@@ -66,4 +69,5 @@ def remote_configuration() -> dict[str, object]:
 
 
 def remote_is_configured() -> bool:
+    """Return True when a remote processing service is configured."""
     return bool(remote_configuration()["configured"])

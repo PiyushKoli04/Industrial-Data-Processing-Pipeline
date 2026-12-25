@@ -211,10 +211,52 @@ for build options, silent installation, code signing and troubleshooting.
 
 A Docker-based Render Blueprint is included (`Dockerfile`, `serve.py`,
 `render.yaml`). It runs the app with Waitress behind Render's HTTPS, bakes in
-the OCRia-nano handwriting model plus Tesseract, and adds optional HTTP Basic
-auth via `SITE_PASSWORD`. See
-[docs/deploy_render.md](docs/deploy_render.md) for the step-by-step guide,
-persistent-disk setup and free-plan limits.
+the OCRia-nano handwriting model plus Tesseract, and protects the site with
+either Firebase Google Sign-In or HTTP Basic auth (`SITE_PASSWORD`). See
+[docs/deploy_render.md](docs/deploy_render.md) for step-by-step setup,
+Firebase Console configuration, persistent-disk setup and free-plan limits.
+
+## Google Sign-In (Firebase Authentication)
+
+Firebase Authentication is optional and disabled by default, so local desktop
+use and `SITE_PASSWORD` Basic auth continue to work unchanged. To enable
+Google Sign-In, create a Firebase project, enable the Google provider in
+**Firebase Console → Authentication → Sign-in method**, add a Web app and copy
+its public config, then add a service-account key for server-side ID-token
+verification.
+
+```dotenv
+FIREBASE_AUTH_ENABLED=true
+FIREBASE_API_KEY=...
+FIREBASE_AUTH_DOMAIN=your-project.firebaseapp.com
+FIREBASE_PROJECT_ID=your-project
+FIREBASE_APP_ID=1:123456789:web:...
+# Server-only: full service-account JSON in one env var, or use a local file.
+FIREBASE_SERVICE_ACCOUNT_JSON=
+FIREBASE_SERVICE_ACCOUNT_FILE=./firebase-service-account.json
+# Or set FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY (+ project ID above).
+```
+
+- `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID` and
+  `FIREBASE_APP_ID` are public web config sent to the browser. Optional
+  `FIREBASE_STORAGE_BUCKET`, `FIREBASE_MESSAGING_SENDER_ID` and
+  `FIREBASE_MEASUREMENT_ID` are also supported.
+- Server credentials are read only by the backend (`FIREBASE_SERVICE_ACCOUNT_JSON`,
+  `FIREBASE_SERVICE_ACCOUNT_FILE`, `FIREBASE_CLIENT_EMAIL`/`FIREBASE_PRIVATE_KEY`,
+  or `GOOGLE_APPLICATION_CREDENTIALS`) and are never rendered into templates or
+  exposed to client JavaScript. Never commit service-account JSON or private
+  keys; `*service-account*.json` files are excluded by `.gitignore` and
+  `.dockerignore`.
+- Add `localhost` (for local development) and your deployed Render domain to
+  **Authentication → Settings → Authorized domains** in Firebase.
+- When enabled, unauthenticated page requests redirect to `/login`, API calls
+  return `401`, and `/healthz` plus static assets stay public. Sessions are
+  signed, HTTP-only cookies; the backend verifies every ID token with the
+  Firebase Admin SDK before creating or updating the user row in SQLite
+  (`users` table keyed by unique Firebase UID and case-insensitive email).
+- Logout is a CSRF-protected `POST` to `/auth/logout` (alias `/logout`).
+- If both `FIREBASE_AUTH_ENABLED=true` and `SITE_PASSWORD` are set, Firebase
+  Google Sign-In takes precedence.
 
 ## Run
 
@@ -314,6 +356,9 @@ python scripts/train_classifier.py
 | `GET` | `/api/verified-records` | List verified field values used as a correction source |
 | `POST` | `/api/verified-records` | Add an explicitly verified field value |
 | `DELETE` | `/api/verified-records/<id>` | Delete a verified field value |
+| `GET` | `/login` | Google Sign-In page (Firebase Authentication deployments) |
+| `POST` | `/auth/firebase` | Verify a Firebase ID token and start a session |
+| `POST` | `/auth/logout` | End the signed-in session (`/logout` alias) |
 | `GET` | `/api/jobs/<id>/templates/match` | Rank saved templates against the result's fields and tables |
 | `GET` | `/api/templates` | List saved schema templates |
 | `POST` | `/api/templates` | Save a named schema template |

@@ -172,6 +172,7 @@ class ImputationError(ValueError):
 
 
 def is_missing_text(value: Any) -> bool:
+    """Return True if a value is None or matches a known missing-value placeholder."""
     if value is None:
         return True
     text = str(value).strip()
@@ -179,6 +180,7 @@ def is_missing_text(value: Any) -> bool:
 
 
 def _numeric_text(text: Any) -> str | None:
+    """Strip currency, percent, and grouping symbols to isolate a numeric string."""
     raw = str(text or "").strip()
     if not raw or is_missing_text(raw):
         return None
@@ -210,6 +212,7 @@ def _numeric_text(text: Any) -> str | None:
 
 
 def parse_numeric(value: Any) -> float | None:
+    """Parse a finite float from a number or formatted numeric string, or return None."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
@@ -228,6 +231,7 @@ def parse_numeric(value: Any) -> float | None:
 
 
 def _decimal_places(text: str) -> int:
+    """Count the number of digits after the decimal point in a numeric string."""
     core = _numeric_text(text)
     if core is None or "." not in core:
         return 0
@@ -235,6 +239,7 @@ def _decimal_places(text: str) -> int:
 
 
 def _detect_data_type(raw_values: list[str], numbers: list[float]) -> str:
+    """Infer whether a numeric series is 'integer' or 'decimal' from its values and text."""
     has_decimal_point = any(_decimal_places(value) > 0 for value in raw_values)
     if numbers and all(float(number).is_integer() for number in numbers) and not has_decimal_point:
         return "integer"
@@ -242,6 +247,7 @@ def _detect_data_type(raw_values: list[str], numbers: list[float]) -> str:
 
 
 def _detect_format(raw_values: list[str], data_type: str) -> dict[str, Any]:
+    """Detect majority percent, currency, thousands-separator, and decimal-place formatting."""
     total = max(1, len(raw_values))
     percent_count = sum(1 for value in raw_values if "%" in value)
     percent = percent_count * 2 >= total
@@ -272,6 +278,7 @@ def _detect_format(raw_values: list[str], data_type: str) -> dict[str, Any]:
 
 
 def _round_numeric(value: float, data_type: str, fmt: dict[str, Any]) -> int | float:
+    """Round a numeric value half-up according to the detected data type and decimal precision."""
     try:
         decimal_value = Decimal(str(value))
     except InvalidOperation:
@@ -287,6 +294,7 @@ def _round_numeric(value: float, data_type: str, fmt: dict[str, Any]) -> int | f
 
 
 def format_numeric(value: float, data_type: str, fmt: dict[str, Any]) -> str:
+    """Format a numeric value with detected currency, percent, and grouping style."""
     rounded = _round_numeric(value, data_type, fmt)
     decimals = int(fmt.get("decimals") or 0)
     if data_type == "integer":
@@ -308,14 +316,17 @@ def format_numeric(value: float, data_type: str, fmt: dict[str, Any]) -> str:
 
 
 def _header_tokens(header: str) -> set[str]:
+    """Extract lowercase alphanumeric word tokens from a column header."""
     return set(re.findall(r"[a-z0-9]+", (header or "").lower()))
 
 
 def _normalised_header(header: str) -> str:
+    """Normalise a column header to lowercase snake_case."""
     return re.sub(r"[^a-z0-9]+", "_", (header or "").lower()).strip("_")
 
 
 def _is_identifier_header(header: str) -> bool:
+    """Return True if a header names an ID, code, phone, postal, or reference column."""
     normalised = _normalised_header(header)
     if not normalised:
         return False
@@ -332,10 +343,12 @@ def _is_identifier_header(header: str) -> bool:
 
 
 def _is_date_header(header: str) -> bool:
+    """Return True if a header contains any date or time token."""
     return bool(_header_tokens(header) & DATE_TOKENS)
 
 
 def _looks_like_identifier_values(values: list[float]) -> bool:
+    """Return True if numeric values look like unique multi-digit integer identifiers."""
     if len(values) < 3:
         return False
     whole = [int(value) for value in values if float(value).is_integer()]
@@ -347,6 +360,7 @@ def _looks_like_identifier_values(values: list[float]) -> bool:
 
 
 def _stat_number(value: float) -> int | float:
+    """Round a summary statistic to 6 decimals, returning an int when whole."""
     rounded = round(float(value), 6)
     if rounded.is_integer():
         return int(rounded)
@@ -354,6 +368,7 @@ def _stat_number(value: float) -> int | float:
 
 
 def _compute_statistics(values: list[float]) -> dict[str, Any]:
+    """Compute count, mean, median, mode, min, and max for a list of floats."""
     if not values:
         return {
             "count": 0,
@@ -388,6 +403,7 @@ def _suggestion(
     label: str | None = None,
     based_on: str | None = None,
 ) -> dict[str, Any]:
+    """Build a serialisable fill suggestion payload with formatted value and explanation."""
     rounded = _round_numeric(value, data_type, fmt)
     payload: dict[str, Any] = {
         "method": method,
@@ -408,6 +424,7 @@ def _suggestions_for_position(
     data_type: str,
     fmt: dict[str, Any],
 ) -> list[dict[str, Any]]:
+    """Generate ranked statistical fill suggestions for one missing position."""
     if not known:
         return []
     previous = max(((pos, value) for pos, value in known if pos < position), default=None)
@@ -550,6 +567,7 @@ def _build_group(
     missing_items: list[dict[str, Any]],
     base_meta: dict[str, Any],
 ) -> dict[str, Any]:
+    """Assemble statistics and per-position suggestions for a missing-value group."""
     known = sorted(known, key=lambda item: item[0])
     values = [value for _, value in known]
     stats = _compute_statistics(values)
@@ -597,11 +615,13 @@ def _build_group(
 
 
 def _table_label(table_id: str) -> str:
+    """Format a table identifier as a human-readable 'Table N' label."""
     digits = re.sub(r"\D", "", table_id or "")
     return f"Table {digits or table_id}"
 
 
 def _detect_table_groups(page_number: int, table: Any) -> list[dict[str, Any]]:
+    """Detect numeric columns in a table that contain missing values."""
     if not table.rows:
         return []
     column_count = max(
@@ -701,6 +721,7 @@ def _detect_table_groups(page_number: int, table: Any) -> list[dict[str, Any]]:
 
 
 def _is_missing_field(field_value: FieldValue) -> bool:
+    """Return True if a numeric field's value is empty or represents a missing token."""
     if field_value.value is None or str(field_value.value).strip() == "":
         if "manually_edited" in field_value.flags:
             return True
@@ -709,6 +730,7 @@ def _is_missing_field(field_value: FieldValue) -> bool:
 
 
 def _detect_field_groups(result: DocumentResult) -> list[dict[str, Any]]:
+    """Group missing numeric document fields across pages with their known values."""
     known_by_key: dict[str, list[tuple[int, float]]] = {}
     missing_by_key: dict[str, list[dict[str, Any]]] = {}
     meta_by_key: dict[str, dict[str, Any]] = {}
@@ -797,6 +819,7 @@ def detect_missing_numeric_values(result: DocumentResult) -> list[dict[str, Any]
 
 
 def _target_key(record: dict[str, Any]) -> tuple[Any, ...]:
+    """Build a unique lookup key identifying a table cell or field imputation record."""
     if record.get("kind") == "table_cell":
         return (
             "table_cell",
@@ -811,6 +834,7 @@ def _target_key(record: dict[str, Any]) -> tuple[Any, ...]:
 def merge_imputations(
     existing: list[dict[str, Any]], new_records: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
+    """Merge imputation record lists, letting newer entries overwrite matching targets."""
     merged: dict[tuple[Any, ...], dict[str, Any]] = {}
     for record in [*existing, *new_records]:
         if isinstance(record, dict):
@@ -823,6 +847,7 @@ def _resolve_fill(
     group: dict[str, Any],
     missing_entry: dict[str, Any],
 ) -> tuple[str, int | float, str, str, str]:
+    """Validate a requested manual or statistical fill and return its formatted value and metadata."""
     method_value = fill.get("method")
     method_raw = str(method_value).strip().lower() if method_value is not None else ""
     value_present = "value" in fill and fill.get("value") is not None
@@ -870,6 +895,7 @@ def _resolve_fill(
 
 
 def _find_page(result: DocumentResult, page_number: int):
+    """Return the page matching page_number from a DocumentResult, or None."""
     return next(
         (page for page in result.pages if page.page_number == page_number),
         None,
@@ -1065,10 +1091,12 @@ def apply_fills(
 
 
 def _imputations_path(data_dir: str | Path, job_id: str) -> Path:
+    """Return the safe filesystem path for a job's imputations sidecar JSON file."""
     return safe_join(Path(data_dir), "results", f"{job_id}.imputations.json")
 
 
 def load_imputations(data_dir: str | Path, job_id: str) -> list[dict[str, Any]]:
+    """Load saved imputation records for a job, returning an empty list if missing or invalid."""
     try:
         path = _imputations_path(data_dir, job_id)
         if not path.is_file():
@@ -1084,6 +1112,7 @@ def load_imputations(data_dir: str | Path, job_id: str) -> list[dict[str, Any]]:
 def write_imputations(
     data_dir: str | Path, job_id: str, records: list[dict[str, Any]]
 ) -> Path | None:
+    """Atomically save imputation records for a job, or delete the file if empty."""
     path = _imputations_path(data_dir, job_id)
     if not records:
         try:

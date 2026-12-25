@@ -34,6 +34,7 @@ THUMB_WIDTH = 480
 
 
 def _pdf_previews(path: Path, dpi: int, max_pages: int) -> Iterator[tuple[int, np.ndarray]]:
+    """Yield RGB numpy arrays for pages rendered from a PDF file."""
     try:
         document = fitz.open(path)
     except Exception as exc:
@@ -66,6 +67,7 @@ def _pdf_previews(path: Path, dpi: int, max_pages: int) -> Iterator[tuple[int, n
 
 
 def _image_previews(path: Path, max_pages: int) -> Iterator[tuple[int, np.ndarray]]:
+    """Yield EXIF-transposed numpy arrays for frames in an image file."""
     try:
         image = Image.open(path)
     except (UnidentifiedImageError, OSError) as exc:
