@@ -17,11 +17,7 @@
         <h1>{{ user.name }}<span class="title-dot">.</span></h1>
         <p class="profile-head__meta">
           {{ user.email }}
-          {% if user.email_verified_at %}
-            <span class="status-chip status-chip--mint"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> Verified</span>
-          {% else %}
-            <span class="status-chip status-chip--orange"><svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg> Unverified</span>
-          {% endif %}
+          <span class="status-chip status-chip--mint"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg> Google sign-in</span>
           {% if user.is_admin %}
             <span class="status-chip status-chip--lilac">Admin</span>
           {% endif %}
@@ -31,8 +27,8 @@
     <form method="post" action="{{ url_for('auth.logout') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="btn btn--light" type="submit">
-        <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
-        Log out
+        <svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg>
+        Sign out
       </button>
     </form>
   </header>
@@ -127,63 +123,10 @@
       {% endif %}
     </section>
 
-    <section class="profile-card" aria-labelledby="profile-email-title">
+    <section class="profile-card" aria-labelledby="profile-signin-title">
       <p class="eyebrow">Sign-in details</p>
-      <h2 id="profile-email-title">Change email</h2>
-      <p class="profile-card__intro">Current email: <strong>{{ user.email }}</strong>. {% if user.pending_email %}Pending confirmation: <strong>{{ user.pending_email }}</strong>.{% endif %}</p>
-
-      {% if form == 'email' and form_errors %}
-        <div class="form-notice form-notice--error" role="alert">
-          {% for key, message in form_errors.items() %}<p>{{ message }}</p>{% endfor %}
-        </div>
-      {% endif %}
-      <form class="profile-form" method="post" action="{{ url_for('profile.change_email') }}" novalidate>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label class="form-field" for="profile-new-email">
-          <span>New email address</span>
-          <input id="profile-new-email" name="new_email" type="email" autocomplete="email" inputmode="email"
-                 maxlength="254" required
-                 {% if form == 'email' and form_errors.new_email %}aria-invalid="true"{% endif %}>
-          {% if form == 'email' and form_errors.new_email %}<small class="form-error">{{ form_errors.new_email }}</small>{% endif %}
-        </label>
-        <label class="form-field" for="profile-email-password">
-          <span>Current password</span>
-          <input id="profile-email-password" name="current_password" type="password" autocomplete="current-password" maxlength="256" required
-                 {% if form == 'email' and form_errors.current_password %}aria-invalid="true"{% endif %}>
-          {% if form == 'email' and form_errors.current_password %}<small class="form-error">{{ form_errors.current_password }}</small>{% endif %}
-        </label>
-        <button class="btn btn--dark" type="submit">Send verification link</button>
-        <small class="form-hint">Your email changes only after you open the link sent to the new address.</small>
-      </form>
-    </section>
-
-    <section class="profile-card" aria-labelledby="profile-password-title">
-      <p class="eyebrow">Security</p>
-      <h2 id="profile-password-title">Change password</h2>
-      <p class="profile-card__intro">Changing your password signs out your other active sessions.</p>
-
-      {% if form == 'password' and form_errors %}
-        <div class="form-notice form-notice--error" role="alert">
-          {% for key, message in form_errors.items() %}<p>{{ message }}</p>{% endfor %}
-        </div>
-      {% endif %}
-      <form class="profile-form" method="post" action="{{ url_for('profile.change_password') }}" novalidate>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label class="form-field" for="profile-current-password">
-          <span>Current password</span>
-          <input id="profile-current-password" name="current_password" type="password" autocomplete="current-password" maxlength="256" required>
-        </label>
-        <label class="form-field" for="profile-new-password">
-          <span>New password</span>
-          <input id="profile-new-password" name="new_password" type="password" autocomplete="new-password" minlength="10" maxlength="256" required>
-          <small class="form-hint">At least 10 characters. Avoid common passwords and words from your name or email.</small>
-        </label>
-        <label class="form-field" for="profile-confirm-password">
-          <span>Confirm new password</span>
-          <input id="profile-confirm-password" name="confirm_password" type="password" autocomplete="new-password" minlength="10" maxlength="256" required>
-        </label>
-        <button class="btn btn--dark" type="submit">Update password</button>
-      </form>
+      <h2 id="profile-signin-title">Google account</h2>
+      <p class="profile-card__intro">You sign in with <strong>{{ user.email }}</strong> through Google. Manage your password, email address and two-factor settings in your Google Account.</p>
     </section>
 
     <section class="profile-card profile-card--danger" aria-labelledby="profile-delete-title">
@@ -206,10 +149,6 @@
       {% endif %}
       <form class="profile-form" method="post" action="{{ url_for('profile.delete_account') }}" data-delete-account-form novalidate>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label class="form-field" for="profile-delete-password">
-          <span>Confirm your password to delete the account</span>
-          <input id="profile-delete-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
-        </label>
         <button class="btn btn--danger" type="submit">Delete my account permanently</button>
         <small class="form-hint">Any queued documents are cancelled and running jobs are stopped before deletion. Your account is signed out immediately.</small>
       </form>

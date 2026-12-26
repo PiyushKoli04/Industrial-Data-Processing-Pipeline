@@ -40,7 +40,7 @@ REMOTE_PAGE_ENGINE = "remote"
 
 
 def enqueue_job(app: Flask, job_id: str) -> None:
-    """Submit a job to the background worker pool (or run inline in tests)."""
+    """Submit a job to the single local worker (or run inline in tests)."""
     if app.config.get("RUN_JOBS_SYNC"):
         process_job(app, job_id)
         return

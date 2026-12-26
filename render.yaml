@@ -16,10 +16,26 @@ services:
         value: offline
       - key: SECRET_KEY
         generateValue: true
-      # Required. You choose this when creating the Blueprint. Username is
-      # "docu". The app refuses to start on Render without it.
+      # Auth: set SITE_PASSWORD for HTTP Basic auth, OR set the Firebase
+      # Authentication variables below for Google Sign-In. The app refuses to
+      # start on Render when neither mechanism is configured.
       - key: SITE_PASSWORD
         sync: false
+      # Optional Firebase Authentication (Google Sign-In). Configure these in
+      # the Render dashboard (or uncomment and apply the Blueprint) to enable
+      # Google sign-in instead of Basic auth. Never commit real keys here.
+      # - key: FIREBASE_AUTH_ENABLED
+      #   value: "true"
+      # - key: FIREBASE_API_KEY
+      #   sync: false
+      # - key: FIREBASE_AUTH_DOMAIN
+      #   sync: false
+      # - key: FIREBASE_PROJECT_ID
+      #   sync: false
+      # - key: FIREBASE_APP_ID
+      #   sync: false
+      # - key: FIREBASE_SERVICE_ACCOUNT_JSON
+      #   sync: false
       - key: DATA_DIR
         value: /var/data
       # Free instances have 512 MB RAM; keep uploads modest. Pages are capped

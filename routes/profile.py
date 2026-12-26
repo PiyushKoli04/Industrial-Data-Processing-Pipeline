@@ -1,4 +1,4 @@
-"""Profile screen: settings, avatar, password, email and account deletion."""
+"""Profile screen: preferences, avatar and account deletion."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from flask import (
     Blueprint,
     abort,
     current_app,
+    g,
     redirect,
     render_template,
     request,
@@ -13,12 +14,8 @@ from flask import (
     session,
     url_for,
 )
-from flask_login import current_user, login_required
 
-from db import get_db
-from services import accounts
-from services.mail import absolute_url, send_email
-from services.passwords import hash_password, validate_password, verify_password
+from db import get_db, get_user_by_id, update_user
 from services.profile import (
     AvatarError,
     MAX_LOW_CONFIDENCE,
@@ -34,22 +31,27 @@ from services.templates_store import get_saved_template, list_saved_templates
 
 bp = Blueprint("profile", __name__)
 
+_MAX_NAME_LENGTH = 100
+
 _NOTICE_MAP = {
     "saved": "Profile updated.",
-    "password_changed": "Password changed. Other sessions have been signed out.",
     "avatar_saved": "Profile photo updated.",
     "avatar_removed": "Profile photo removed.",
-    "email_pending": "Check your new email address to confirm the change.",
-    "verified": "Email address verified.",
-    "email_changed": "Email address updated.",
-    "verification_sent": "Verification email sent.",
-    "email_unverified": "Your email address is not verified yet.",
 }
 
 
+def _clean_name(name: object) -> str:
+    cleaned = " ".join(str(name or "").split()).strip()
+    if not cleaned:
+        return ""
+    return cleaned[:_MAX_NAME_LENGTH]
+
+
 def _row() -> dict:
-    row = accounts.get_user_by_id(current_user.id)
-    if row is None:  # pragma: no cover - deleted account edge case
+    user = getattr(g, "user", None)
+    user_id = user["id"] if user is not None else session.get("user_id")
+    row = get_user_by_id(user_id) if user_id is not None else None
+    if row is None:
         abort(404)
     return row
 
@@ -88,15 +90,15 @@ def _context(row: dict, **extra) -> dict:
 
 
 @bp.get("/profile")
-@login_required
 def profile_page():
+    """Render the signed-in user's profile and preferences form."""
     row = _row()
     return render_template("profile.html", **_context(row))
 
 
 @bp.get("/profile/avatar")
-@login_required
 def avatar():
+    """Serve the signed-in user's stored avatar image."""
     row = _row()
     path = avatar_file(current_app.config["DATA_DIR"], row.get("avatar_filename"))
     if path is None or not path.is_file():
@@ -117,11 +119,11 @@ def _fail(row: dict, form: str, errors: dict[str, str], status: int = 400):
 
 
 @bp.post("/profile/update")
-@login_required
 def update_profile():
+    """Validate and save the signed-in user's profile preferences."""
     row = _row()
     errors: dict[str, str] = {}
-    name = accounts.clean_name(request.form.get("name"))
+    name = _clean_name(request.form.get("name"))
     if not name:
         errors["name"] = "Enter your name."
 
@@ -167,7 +169,7 @@ def update_profile():
     if errors:
         return _fail(row, "profile", errors, 400)
 
-    accounts.update_user(
+    update_user(
         row["id"],
         name=name,
         default_template_id=template_id,
@@ -177,75 +179,9 @@ def update_profile():
     return redirect(url_for("profile.profile_page", saved=1))
 
 
-@bp.post("/profile/password")
-@login_required
-def change_password():
-    row = _row()
-    current_password = request.form.get("current_password") or ""
-    new_password = request.form.get("new_password") or ""
-    confirm = request.form.get("confirm_password")
-    errors: dict[str, str] = {}
-    if not verify_password(row["password_hash"], current_password):
-        errors["current_password"] = "Current password is incorrect."
-    policy_error = validate_password(
-        new_password, email=row["email"], name=row["name"]
-    )
-    if policy_error:
-        errors["new_password"] = policy_error
-    if confirm is not None and confirm != new_password:
-        errors["confirm_password"] = "Passwords do not match."
-    if errors:
-        return _fail(row, "password", errors, 400)
-
-    new_version = int(row.get("auth_version") or 1) + 1
-    accounts.update_user(
-        row["id"],
-        password_hash=hash_password(new_password),
-        auth_version=new_version,
-    )
-    session["auth_version"] = new_version
-    accounts.clear_login_failures(row["email"])
-    return redirect(url_for("profile.profile_page", password_changed=1))
-
-
-@bp.post("/profile/email")
-@login_required
-def change_email():
-    row = _row()
-    current_password = request.form.get("current_password") or ""
-    new_email = accounts.normalize_email(request.form.get("new_email"))
-    errors: dict[str, str] = {}
-    if not verify_password(row["password_hash"], current_password):
-        errors["current_password"] = "Current password is incorrect."
-    if not accounts.validate_email(new_email):
-        errors["new_email"] = "Enter a valid email address."
-    elif new_email == row["email"]:
-        errors["new_email"] = "That is already your email address."
-    else:
-        existing = accounts.get_user_by_email(new_email)
-        if existing is not None and existing["id"] != row["id"]:
-            errors["new_email"] = "That email address cannot be used."
-    if errors:
-        return _fail(row, "email", errors, 400)
-
-    accounts.update_user(row["id"], pending_email=new_email)
-    minutes = int(current_app.config.get("VERIFY_TOKEN_MINUTES") or 1440)
-    token = accounts.create_email_token(
-        row["id"], "change_email", minutes, new_email=new_email
-    )
-    link = absolute_url("auth.verify_email", token=token)
-    send_email(
-        new_email,
-        "Confirm your new email address",
-        "Open this link to confirm your new email address "
-        f"(expires in {minutes} minutes):\n\n{link}\n",
-    )
-    return redirect(url_for("profile.profile_page", email_pending=1))
-
-
 @bp.post("/profile/avatar")
-@login_required
 def upload_avatar():
+    """Validate, re-encode and save the signed-in user's avatar."""
     row = _row()
     upload = request.files.get("avatar")
     try:
@@ -260,28 +196,24 @@ def upload_avatar():
     old = row.get("avatar_filename")
     if old and old != filename:
         remove_avatar(current_app.config["DATA_DIR"], old)
-    accounts.update_user(row["id"], avatar_filename=filename)
+    update_user(row["id"], avatar_filename=filename)
     return redirect(url_for("profile.profile_page", avatar_saved=1))
 
 
 @bp.post("/profile/avatar/delete")
-@login_required
 def delete_avatar():
+    """Remove the signed-in user's stored avatar image."""
     row = _row()
     remove_avatar(current_app.config["DATA_DIR"], row.get("avatar_filename"))
-    accounts.update_user(row["id"], avatar_filename=None)
+    update_user(row["id"], avatar_filename=None)
     return redirect(url_for("profile.profile_page", avatar_removed=1))
 
 
 @bp.post("/profile/delete")
-@login_required
 def delete_account():
+    """Cancel running jobs and permanently delete the signed-in account."""
     row = _row()
     errors: dict[str, str] = {}
-    password = request.form.get("password") or ""
-    if not verify_password(row["password_hash"], password):
-        errors["password"] = "Password is incorrect."
-        return _fail(row, "delete", errors, 400)
 
     job_rows = get_db().execute(
         "SELECT id FROM jobs WHERE user_id = ?", (row["id"],)
@@ -298,8 +230,5 @@ def delete_account():
         return _fail(row, "delete", errors, 409)
 
     delete_account_data(row["id"], current_app.config["DATA_DIR"])
-    from flask_login import logout_user
-
-    logout_user()
     session.clear()
     return redirect(url_for("auth.login", deleted=1))

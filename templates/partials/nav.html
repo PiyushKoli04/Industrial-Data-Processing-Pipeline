@@ -23,13 +23,21 @@
         <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg></span>
         <span>Upload Document</span>
       </a>
-      <a class="rail-link {% if active_nav == 'history' %}is-active{% endif %}" href="{{ url_for('pages.history') }}" {% if active_nav == 'history' %}aria-current="page"{% endif %}>
-        <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg></span>
-        <span>History</span>
+      <a class="rail-link" href="{{ url_for('pages.home') }}#documents">
+        <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg></span>
+        <span>My Documents</span>
       </a>
       <a class="rail-link {% if active_nav == 'templates' %}is-active{% endif %}" href="{{ url_for('pages.templates') }}" {% if active_nav == 'templates' %}aria-current="page"{% endif %}>
         <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-templates"></use></svg></span>
         <span>Templates</span>
+      </a>
+      <a class="rail-link {% if active_nav == 'history' %}is-active{% endif %}" href="{{ url_for('pages.history') }}" {% if active_nav == 'history' %}aria-current="page"{% endif %}>
+        <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-archive"></use></svg></span>
+        <span>History</span>
+      </a>
+      <a class="rail-link {% if active_nav == 'profile' %}is-active{% endif %}" href="{{ url_for('profile.profile_page') }}" {% if active_nav == 'profile' %}aria-current="page"{% endif %}>
+        <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
+        <span>Profile</span>
       </a>
       <a class="rail-link {% if active_nav == 'stats' %}is-active{% endif %}" href="{{ url_for('pages.stats') }}" {% if active_nav == 'stats' %}aria-current="page"{% endif %}>
         <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-stats"></use></svg></span>
@@ -38,10 +46,6 @@
       <a class="rail-link {% if active_nav == 'settings' %}is-active{% endif %}" href="{{ url_for('pages.settings') }}" {% if active_nav == 'settings' %}aria-current="page"{% endif %}>
         <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></span>
         <span>Settings</span>
-      </a>
-      <a class="rail-link {% if active_nav == 'profile' %}is-active{% endif %}" href="{{ url_for('profile.profile_page') }}" {% if active_nav == 'profile' %}aria-current="page"{% endif %}>
-        <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
-        <span>Profile</span>
       </a>
       <button class="rail-link rail-link--button" type="button" data-health-check>
         <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg></span>
@@ -78,10 +82,7 @@
           <button class="mode-option{% if processing_mode == 'online' %} is-active{% endif %}" type="button" data-mode-choice="online" aria-pressed="{{ 'true' if processing_mode == 'online' else 'false' }}"{% if processing_mode == 'online' %} title="Connected mode: uploads require consent and a remote service is configured"{% endif %}>Connected</button>
         </div>
         {% else %}
-        <div class="rail-mode__readonly" aria-label="Processing mode">
-          <span class="mode-option{% if processing_mode == 'offline' %} is-active{% endif %}">Standard</span>
-          <span class="mode-option{% if processing_mode == 'online' %} is-active{% endif %}">Connected</span>
-        </div>
+        <span class="mode-option is-active">{{ 'Connected' if processing_mode == 'online' else 'Standard' }}</span>
         {% endif %}
         {% if processing_mode == 'online' %}
           <p class="rail-note">Uploads are processed by the connected service. Service host: {{ remote_host or 'not configured' }}.</p>
@@ -100,14 +101,6 @@
         </div>
         <button class="rail-upgrade" type="button" data-toast="No paid upgrade is configured in this build. Connected mode is available in Settings.">Upgrade</button>
       </div>
-
-      <form class="rail-logout" method="post" action="{{ url_for('auth.logout') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="rail-logout__button" type="submit">
-          <svg class="icon" aria-hidden="true"><use href="#i-arrow-left"></use></svg>
-          <span>Log out</span>
-        </button>
-      </form>
     </div>
   </div>
 </aside>
@@ -117,10 +110,6 @@
     <span class="bottom-nav__circle"><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg></span>
     <span>Home</span>
   </a>
-  <a class="bottom-nav__item {% if active_nav == 'history' %}is-active{% endif %}" href="{{ url_for('pages.history') }}" {% if active_nav == 'history' %}aria-current="page"{% endif %}>
-    <span class="bottom-nav__circle"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg></span>
-    <span>History</span>
-  </a>
   <a class="bottom-nav__item {% if active_nav == 'templates' %}is-active{% endif %}" href="{{ url_for('pages.templates') }}" {% if active_nav == 'templates' %}aria-current="page"{% endif %}>
     <span class="bottom-nav__circle"><svg class="icon" aria-hidden="true"><use href="#i-templates"></use></svg></span>
     <span>Templates</span>
@@ -129,9 +118,9 @@
     <span class="bottom-nav__circle"><svg class="icon" aria-hidden="true"><use href="#i-stats"></use></svg></span>
     <span>Stats</span>
   </a>
-  <a class="bottom-nav__item {% if active_nav == 'profile' %}is-active{% endif %}" href="{{ url_for('profile.profile_page') }}" {% if active_nav == 'profile' %}aria-current="page"{% endif %}>
-    <span class="bottom-nav__circle"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
-    <span>Profile</span>
+  <a class="bottom-nav__item {% if active_nav == 'settings' %}is-active{% endif %}" href="{{ url_for('pages.settings') }}" {% if active_nav == 'settings' %}aria-current="page"{% endif %}>
+    <span class="bottom-nav__circle"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg></span>
+    <span>Settings</span>
   </a>
   {% if firebase_auth_enabled and current_user %}
     <form class="bottom-nav__form" action="{{ url_for('auth.logout') }}" method="post">

@@ -209,7 +209,7 @@ def start_cleanup_worker(app: Flask) -> threading.Thread | None:
 
 
 def delete_job_files(job_id: str, data_dir: Path | str) -> int:
-    """Delete all artifacts for a job immediately; return removed count."""
+    """Delete all artifacts for a job immediately; return the removed count."""
     paths = {
         "uploads": Path(data_dir) / "uploads",
         "pages": Path(data_dir) / "pages",

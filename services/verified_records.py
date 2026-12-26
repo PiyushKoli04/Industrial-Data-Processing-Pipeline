@@ -37,7 +37,7 @@ class VerifiedRecord:
     verified_by: str | None = None
     verified_at: str = ""
     notes: str | None = None
-    user_id: str | None = None
+    user_id: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Serialize the verified record as a dictionary."""
@@ -108,7 +108,7 @@ def list_verified_records(
     *,
     document_type: str | None = None,
     field_key: str | None = None,
-    user_id: str | None = None,
+    user_id: int | None = None,
 ) -> list[VerifiedRecord]:
     """Return verified rows, optionally filtered by owner, type and field."""
 
@@ -118,7 +118,7 @@ def list_verified_records(
         return []
 
     clauses: list[str] = []
-    params: list[str] = []
+    params: list[Any] = []
     if user_id is not None:
         clauses.append("user_id = ?")
         params.append(user_id)
@@ -158,7 +158,7 @@ def create_verified_record(
     source_job_id: str | None = None,
     verified_by: str | None = None,
     notes: str | None = None,
-    user_id: str | None = None,
+    user_id: int | None = None,
 ) -> VerifiedRecord:
     """Insert one explicitly verified value."""
 
@@ -225,7 +225,7 @@ def delete_verified_record(
     data_dir_or_path: str | Path,
     record_id: str,
     *,
-    user_id: str | None = None,
+    user_id: int | None = None,
 ) -> bool:
     """Delete one verified row. Returns ``False`` when it does not exist."""
 

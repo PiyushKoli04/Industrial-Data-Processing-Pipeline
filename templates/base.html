@@ -15,90 +15,18 @@
 <body>
   {% include "partials/icon_sprite.html" %}
   <a class="skip-link" href="#main-content">Skip to content</a>
-  {% set endpoint = request.endpoint or '' %}
-  {% set is_auth_page = endpoint in ('auth.login', 'auth.signup', 'auth.forgot_password', 'auth.reset_password', 'auth.verify_email') %}
 
-  {% if is_auth_page %}
-  <div class="auth-frame">
-    <header class="auth-top">
-      <a class="auth-brand" href="{{ url_for('auth.login') }}" aria-label="{{ app_name }} home">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
-            <rect width="32" height="32" rx="9" fill="#5B4BFF"/>
-            <path d="M10 8.5h7.2c4.3 0 7.3 2.9 7.3 7.5s-3 7.5-7.3 7.5H10V8.5Z" stroke="#FFFFFF" stroke-width="2.6" stroke-linejoin="round"/>
-            <path d="M15.2 13.2h2.3c1.7 0 2.8 1.1 2.8 2.8s-1.1 2.8-2.8 2.8h-2.3v-5.6Z" fill="#FFFFFF"/>
-          </svg>
-        </span>
-        <span class="brand-copy">
-          <strong>{{ app_name }}</strong>
-          <small>Document studio</small>
-        </span>
-      </a>
-      <nav class="auth-top__links" aria-label="Account">
-        {% if endpoint == 'auth.login' %}
-          <span class="muted">New here?</span>
-          <a class="btn btn--light btn--small" href="{{ url_for('auth.signup') }}">Create account</a>
-        {% elif endpoint == 'auth.signup' %}
-          <span class="muted">Already have an account?</span>
-          <a class="btn btn--light btn--small" href="{{ url_for('auth.login') }}">Log in</a>
-        {% else %}
-          <a class="btn btn--light btn--small" href="{{ url_for('auth.login') }}">Back to log in</a>
-        {% endif %}
-      </nav>
-    </header>
-    <main class="auth-main" id="main-content" tabindex="-1">
-  {% else %}
   <div class="app-frame">
     <div class="app-shell">
       {% include "partials/nav.html" %}
       <main class="main" id="main-content" tabindex="-1">
-        {% if current_user.is_authenticated and (not current_user.email_verified or current_user.pending_email) %}
-          <div class="verify-banner" id="verify-banner" data-dismissible="{{ 'false' if require_email_verification else 'true' }}" role="status">
-            <div class="verify-banner__copy">
-              <strong>
-                {% if current_user.pending_email %}
-                  Confirm your new email address
-                {% else %}
-                  Verify your email address
-                {% endif %}
-              </strong>
-              <span>
-                {% if current_user.pending_email %}
-                  We sent a confirmation link to {{ current_user.pending_email }}. Your email stays {{ current_user.email }} until you confirm.
-                {% else %}
-                  Verification is optional while you explore, but it lets you reset your password and change your email.
-                {% endif %}
-              </span>
-            </div>
-            <div class="verify-banner__actions">
-              <form method="post" action="{{ url_for('auth.resend_verification') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button class="btn btn--dark btn--small" type="submit">Send link</button>
-              </form>
-              {% if not require_email_verification %}
-                <button class="btn btn--light btn--small" type="button" data-dismiss-verify>Dismiss</button>
-              {% endif %}
-            </div>
-          </div>
-        {% endif %}
-  {% endif %}
         {% block content %}{% endblock %}
-  {% if is_auth_page %}
-    </main>
-    <footer class="auth-foot">
-      <span>{{ app_name }} · {{ app_version }}</span>
-      <span>Local-first document processing</span>
-    </footer>
-  </div>
-  {% else %}
       </main>
     </div>
   </div>
-  {% endif %}
 
   <div class="toast-region" id="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
 
-  {% if not is_auth_page %}
   <dialog class="dialog" id="health-dialog" aria-labelledby="health-dialog-title">
     <div class="dialog__head">
       <div>
@@ -119,7 +47,6 @@
       </button>
     </div>
   </dialog>
-  {% endif %}
 
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
   {% block scripts %}{% endblock %}

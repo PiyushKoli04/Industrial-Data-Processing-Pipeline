@@ -12,8 +12,7 @@ from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
 
-from flask import Blueprint, current_app, jsonify, request, send_file
-from flask_login import current_user
+from flask import Blueprint, current_app, g, jsonify, request, send_file
 from pydantic import ValidationError
 from werkzeug.utils import secure_filename
 
@@ -95,8 +94,12 @@ _EXCEL_SHEET_FORBIDDEN = re.compile(r"[:\\/?*\[\]]")
 _ALLOWED_SETTINGS_KEYS = {"auto_approve"}
 
 
-def _uid() -> str:
-    return str(current_user.id)
+def _uid() -> int | None:
+    """Return the signed-in user's integer ID, or None without user auth."""
+    user = getattr(g, "user", None)
+    if user is None:
+        return None
+    return int(user["id"])
 
 
 def _owned_job(job_id: str) -> dict | None:
@@ -105,7 +108,9 @@ def _owned_job(job_id: str) -> dict | None:
 
 
 def _low_confidence_threshold() -> float:
-    value = getattr(current_user, "low_confidence_threshold", None)
+    """Return the signed-in user's threshold, falling back to the app default."""
+    user = getattr(g, "user", None)
+    value = user.get("low_confidence_threshold") if user is not None else None
     if value is not None:
         try:
             return float(value)
@@ -115,7 +120,11 @@ def _low_confidence_threshold() -> float:
 
 
 def _is_admin() -> bool:
-    return bool(getattr(current_user, "is_admin", False))
+    """Return whether global settings are available to this request."""
+    user = getattr(g, "user", None)
+    if user is None:
+        return True
+    return bool(user.get("is_admin"))
 
 
 def _unique_sheet_name(base: str, used: set[str]) -> str:
@@ -416,7 +425,7 @@ def health_snapshot() -> dict[str, object]:
 
 @bp.get("/jobs")
 def jobs():
-    """List jobs filtered by optional date, search text, and status."""
+    """List jobs filtered by optional date, search text, status, and page."""
     date_param = (request.args.get("date") or "").strip()
     date_from = (request.args.get("date_from") or "").strip()
     date_to = (request.args.get("date_to") or "").strip()
@@ -963,7 +972,9 @@ def update_settings():
     """Persist a boolean application setting."""
     if not _is_admin():
         return _json_error("Admin access is required for global settings.", 403)
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = {}
     key = payload.get("key")
     value = payload.get("value")
     if not isinstance(key, str) or key not in _ALLOWED_SETTINGS_KEYS:
@@ -1123,7 +1134,8 @@ def templates_delete(template_id: str):
         return _json_error("Template not found.", 404)
     if not delete_schema_template(template_id, user_id=_uid()):
         return _json_error("Template not found.", 404)
-    if getattr(current_user, "default_template_id", None) == template_id:
+    user = getattr(g, "user", None)
+    if user is not None and user.get("default_template_id") == template_id:
         get_db().execute(
             "UPDATE users SET default_template_id = NULL WHERE id = ?",
             (_uid(),),

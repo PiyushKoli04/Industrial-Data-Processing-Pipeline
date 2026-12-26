@@ -11,13 +11,6 @@
   const deleteForm = document.querySelector("[data-delete-account-form]");
   if (deleteForm) {
     deleteForm.addEventListener("submit", (event) => {
-      const passwordInput = deleteForm.querySelector('input[name="password"]');
-      if (!passwordInput || !passwordInput.value) {
-        event.preventDefault();
-        passwordInput?.focus();
-        showToast("Enter your password to delete your account.", "error");
-        return;
-      }
       const confirmed = window.confirm(
         "Delete your account permanently? All documents, stored files, exports, templates and verified records listed here will be removed. This cannot be undone."
       );

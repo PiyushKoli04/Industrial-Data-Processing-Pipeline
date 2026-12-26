@@ -2,25 +2,37 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 from app import create_app
-from db import get_db
-from services import accounts
-from services.passwords import hash_password
+from db import get_db, get_or_create_user, get_user_by_email, update_user
 
-DEFAULT_PASSWORD = "Bluepeak-Trail-4821"
+WEB_CONFIG = {
+    "FIREBASE_API_KEY": "demo-api-key",
+    "FIREBASE_AUTH_DOMAIN": "demo-project.firebaseapp.com",
+    "FIREBASE_PROJECT_ID": "demo-project",
+    "FIREBASE_APP_ID": "1:123456789:web:abcdef",
+}
+
+SERVICE_ACCOUNT = {
+    "type": "service_account",
+    "project_id": "demo-project",
+    "private_key": (
+        "-----BEGIN PRIVATE KEY-----\nfake-test-key\n-----END PRIVATE KEY-----\n"
+    ),
+    "client_email": "firebase-adminsdk@demo-project.iam.gserviceaccount.com",
+    "token_uri": "https://oauth2.googleapis.com/token",
+}
+
 _CSRF_RE = re.compile(r'name="csrf-token" content="([^"]+)"')
 _HIDDEN_CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
-_TOKEN_RE = re.compile(r"token=([A-Za-z0-9_\-]+)")
 
 
 def make_app(tmp_path: Path, **overrides):
     config = {
         "TESTING": True,
-        "TESTING_LEGACY_AUTH": False,
         "SECRET_KEY": "test-secret-key",
         "SITE_PASSWORD": "",
         "APP_MODE": "offline",
@@ -31,8 +43,10 @@ def make_app(tmp_path: Path, **overrides):
         "RUN_JOBS_SYNC": True,
         "OCR_BACKEND": "tesseract",
         "TESSERACT_CMD": "",
-        "DEV_EMAIL_LINKS": False,
         "CLAIM_LEGACY_DATA": False,
+        "FIREBASE_AUTH_ENABLED": True,
+        **WEB_CONFIG,
+        "FIREBASE_SERVICE_ACCOUNT_JSON": json.dumps(SERVICE_ACCOUNT),
     }
     config.update(overrides)
     return create_app(config)
@@ -49,20 +63,22 @@ def make_user(
     app,
     email: str,
     name: str,
-    password: str = DEFAULT_PASSWORD,
+    password: str | None = None,
     *,
     is_admin: bool | None = None,
     verified: bool = True,
     email_verified: bool = True,
 ):
+    """Create a Firebase-backed user row for tests."""
     with app.app_context():
-        return accounts.create_user(
-            email,
-            name,
-            hash_password(password),
-            is_admin=is_admin,
-            email_verified=email_verified,
+        user = get_or_create_user(
+            firebase_uid=f"firebase-uid-{email.strip().lower()}",
+            email=email,
+            name=name,
         )
+        if is_admin is not None:
+            user = update_user(user["id"], is_admin=1 if is_admin else 0)
+        return user
 
 
 def get_users(app) -> list[dict]:
@@ -76,61 +92,17 @@ def post_form(client, path: str, data: dict, token: str, **kwargs):
     return client.post(path, data=payload, **kwargs)
 
 
-def signup(
-    client,
-    *,
-    email: str,
-    name: str,
-    password: str = DEFAULT_PASSWORD,
-    confirm: str | None = None,
-    remember: bool | None = None,
-    next_target: str | None = None,
-    token: str | None = None,
-    **kwargs,
-):
-    if token is None:
-        page = client.get("/signup")
-        assert page.status_code == 200
-        token = csrf_from(page)
-    data = {
-        "name": name,
-        "email": email,
-        "password": password,
-        "confirm_password": password if confirm is None else confirm,
-    }
-    if remember:
-        data["remember"] = "1"
-    if next_target is not None:
-        data["next"] = next_target
-    return post_form(client, "/signup", data, token, **kwargs)
-
-
-def login(
-    client,
-    *,
-    email: str,
-    password: str,
-    remember: bool = False,
-    next_target: str | None = None,
-    token: str | None = None,
-    **kwargs,
-):
-    if token is None:
-        page = client.get("/login")
-        assert page.status_code == 200
-        token = csrf_from(page)
-    data = {"email": email, "password": password}
-    if remember:
-        data["remember"] = "1"
-    if next_target is not None:
-        data["next"] = next_target
-    return post_form(client, "/login", data, token, **kwargs)
-
-
-def logged_in_client(app, email: str, password: str = DEFAULT_PASSWORD):
+def logged_in_client(app, email: str, password: str | None = None):
+    """Return a test client with a signed-in Firebase session for email."""
+    with app.app_context():
+        user = get_user_by_email(email)
+        assert user is not None, f"no user for {email!r}"
     client = app.test_client()
-    response = login(client, email=email, password=password)
-    assert response.status_code == 302, response.get_data(as_text=True)[:500]
+    with client.session_transaction() as sess:
+        sess["user_id"] = user["id"]
+        sess["firebase_uid"] = user["firebase_uid"]
+        sess["csrf_token"] = "test-csrf-token"
+        sess.permanent = True
     return client
 
 
@@ -145,19 +117,3 @@ def csrf_for(client, path: str = "/") -> str:
 
 def csrf_header(token: str) -> dict[str, str]:
     return {"X-CSRF-Token": token}
-
-
-def extract_token(message: str) -> str:
-    match = _TOKEN_RE.search(message)
-    assert match is not None, f"no token in message: {message!r}"
-    return match.group(1)
-
-
-def extract_link(message: str) -> str:
-    match = re.search(r"https?://\S+", message)
-    assert match is not None, f"no link in message: {message!r}"
-    return match.group(0).rstrip(").,;")
-
-
-def token_query(link: str) -> dict[str, str]:
-    return parse_qs(urlsplit(link).query)

@@ -211,10 +211,52 @@ for build options, silent installation, code signing and troubleshooting.
 
 A Docker-based Render Blueprint is included (`Dockerfile`, `serve.py`,
 `render.yaml`). It runs the app with Waitress behind Render's HTTPS, bakes in
-the OCRia-nano handwriting model plus Tesseract, and adds optional HTTP Basic
-auth via `SITE_PASSWORD`. See
-[docs/deploy_render.md](docs/deploy_render.md) for the step-by-step guide,
-persistent-disk setup and free-plan limits.
+the OCRia-nano handwriting model plus Tesseract, and protects the site with
+either Firebase Google Sign-In or HTTP Basic auth (`SITE_PASSWORD`). See
+[docs/deploy_render.md](docs/deploy_render.md) for step-by-step setup,
+Firebase Console configuration, persistent-disk setup and free-plan limits.
+
+## Google Sign-In (Firebase Authentication)
+
+Firebase Authentication is optional and disabled by default, so local desktop
+use and `SITE_PASSWORD` Basic auth continue to work unchanged. To enable
+Google Sign-In, create a Firebase project, enable the Google provider in
+**Firebase Console â†’ Authentication â†’ Sign-in method**, add a Web app and copy
+its public config, then add a service-account key for server-side ID-token
+verification.
+
+```dotenv
+FIREBASE_AUTH_ENABLED=true
+FIREBASE_API_KEY=...
+FIREBASE_AUTH_DOMAIN=your-project.firebaseapp.com
+FIREBASE_PROJECT_ID=your-project
+FIREBASE_APP_ID=1:123456789:web:...
+# Server-only: full service-account JSON in one env var, or use a local file.
+FIREBASE_SERVICE_ACCOUNT_JSON=
+FIREBASE_SERVICE_ACCOUNT_FILE=./firebase-service-account.json
+# Or set FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY (+ project ID above).
+```
+
+- `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID` and
+  `FIREBASE_APP_ID` are public web config sent to the browser. Optional
+  `FIREBASE_STORAGE_BUCKET`, `FIREBASE_MESSAGING_SENDER_ID` and
+  `FIREBASE_MEASUREMENT_ID` are also supported.
+- Server credentials are read only by the backend (`FIREBASE_SERVICE_ACCOUNT_JSON`,
+  `FIREBASE_SERVICE_ACCOUNT_FILE`, `FIREBASE_CLIENT_EMAIL`/`FIREBASE_PRIVATE_KEY`,
+  or `GOOGLE_APPLICATION_CREDENTIALS`) and are never rendered into templates or
+  exposed to client JavaScript. Never commit service-account JSON or private
+  keys; `*service-account*.json` files are excluded by `.gitignore` and
+  `.dockerignore`.
+- Add `localhost` (for local development) and your deployed Render domain to
+  **Authentication â†’ Settings â†’ Authorized domains** in Firebase.
+- When enabled, unauthenticated page requests redirect to `/login`, API calls
+  return `401`, and `/healthz` plus static assets stay public. Sessions are
+  signed, HTTP-only cookies; the backend verifies every ID token with the
+  Firebase Admin SDK before creating or updating the user row in SQLite
+  (`users` table keyed by unique Firebase UID and case-insensitive email).
+- Logout is a CSRF-protected `POST` to `/auth/logout` (alias `/logout`).
+- If both `FIREBASE_AUTH_ENABLED=true` and `SITE_PASSWORD` are set, Firebase
+  Google Sign-In takes precedence.
 
 ## Run
 
@@ -314,6 +356,9 @@ python scripts/train_classifier.py
 | `GET` | `/api/verified-records` | List verified field values used as a correction source |
 | `POST` | `/api/verified-records` | Add an explicitly verified field value |
 | `DELETE` | `/api/verified-records/<id>` | Delete a verified field value |
+| `GET` | `/login` | Google Sign-In page (Firebase Authentication deployments) |
+| `POST` | `/auth/firebase` | Verify a Firebase ID token and start a session |
+| `POST` | `/auth/logout` | End the signed-in session (`/logout` alias) |
 | `GET` | `/api/jobs/<id>/templates/match` | Rank saved templates against the result's fields and tables |
 | `GET` | `/api/templates` | List saved schema templates |
 | `POST` | `/api/templates` | Save a named schema template |
@@ -341,42 +386,3 @@ Uploaded source files live under `data/uploads/<job_id>/`, page images under `da
 - The local model adapter expects an OpenAI-compatible endpoint (`LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL`). It works with Ollama's `/v1` compatibility layer and llama.cpp server. The hosted adapter additionally requires `HOSTED_LLM_ENABLED=true`.
 - `scripts/train_classifier.py` refuses to train until every content type has 30 verified labels and `unknown` has 20. Install `scikit-learn` and `joblib` only when the gate is met.
 - Labelled samples must be synthetic or anonymized. `labels/README.md` documents the format, privacy rules and the 30/20 verified-sample gate.
-
-## Accounts, authentication and per-user data
-
-Every job, stored file, export, template, verified record and preference is
-scoped to the signed-in account. Opening another account's job or template
-returns 404, and batch actions only touch documents you own.
-
-- **Sign up / log in:** email and password with Argon2id hashing, minimum 10
-  characters and a common-password blocklist. Sessions use `HttpOnly`,
-  `SameSite=Lax` cookies with `Secure` enabled outside localhost. Optional
-  "remember me" extends the session to `REMEMBER_DAYS`.
-- **Password reset:** single-use, expiring token sent by email. Configure SMTP
-  with the `SMTP_*` variables. Without SMTP, local development prints the link
-  to the console only (`DEV_EMAIL_LINKS=true`, never on Render).
-- **Email verification:** optional and dismissible by default; changing your
-  email always requires confirming the new address.
-- **Brute-force protection:** Flask-Limiter rate limits on login, signup,
-  forgot/reset and verification resend, plus a per-email lockout that applies
-  across all IPs. Login failures never reveal whether the email exists.
-- **CSRF:** every state-changing request (forms and JSON APIs) requires the
-  session CSRF token; the bundled JavaScript sends it as `X-CSRF-Token`.
-- **Admin-only global settings:** processing mode and auto-approve are managed
-  by the first account (administrator). Per-user preferences — display name,
-  avatar, default template, low-confidence threshold (0.50–0.95) and longer
-  history retention (up to `MAX_USER_RETENTION_DAYS`, never shorter than
-  `RETENTION_HOURS`) — live on **Profile**.
-- **History:** `/history` lists your documents newest first with status, upload
-  date, pages, average confidence, exported flag, expiry and search/filter/
-  pagination controls. Rename, reopen in Review, re-export and delete (removing
-  stored files) are available there.
-- **Account deletion:** Profile shows exactly what will be deleted, asks for
-  your password, cancels queued jobs and waits for running jobs before removing
-  jobs, files, exports, templates, verified records, tokens and avatar.
-- **Legacy data:** rows created before accounts existed (`user_id IS NULL`) stay
-  inaccessible until claimed. Set `CLAIM_LEGACY_DATA=true` before creating the
-  first account, or run `flask claim-legacy-data --email you@example.com`.
-- **Rate-limit storage:** the default in-memory limiter is intended for a
-  single worker process. Set `RATELIMIT_STORAGE_URI` to a shared backend when
-  running multiple workers.

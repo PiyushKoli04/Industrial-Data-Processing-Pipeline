@@ -16,8 +16,9 @@ from db import (
     get_db,
     get_job,
     init_db,
+    update_user,
 )
-from services import accounts, runner
+from services import runner
 from services.cleanup import sweep_expired
 from services.profile import save_avatar
 from services.retention import (
@@ -37,7 +38,6 @@ from tests.account_helpers import (
     logged_in_client,
     make_app,
     make_user,
-    signup,
 )
 from tests.phase2_fixtures import custom_schema
 
@@ -120,58 +120,6 @@ def test_unowned_legacy_rows_are_invisible_to_regular_users(tmp_path):
         )] == [legacy_record.id]
 
 
-def test_signup_only_claims_legacy_data_when_enabled(tmp_path):
-    app = make_app(tmp_path, CLAIM_LEGACY_DATA=True)
-    legacy_template, legacy_record = _seed_legacy_rows(app)
-
-    client = app.test_client()
-    form = " ".join(client.get("/signup").get_data(as_text=True).split())
-    assert "Existing documents on this device (1 job, 1 template)" in form
-    assert "will be linked to this new account" in form
-
-    response = signup(client, email="owner@example.com", name="Owner")
-    assert response.status_code == 302
-    owner = get_users(app)[0]
-
-    with app.app_context():
-        assert get_job(LEGACY_JOB)["user_id"] == owner["id"]
-        assert get_saved_template(legacy_template["id"], user_id=owner["id"])
-        assert [record.id for record in list_verified_records(
-            app.config["DATA_DIR"], user_id=owner["id"]
-        )] == [legacy_record.id]
-        assert count_legacy_data() == {"jobs": 0, "templates": 0}
-
-    home = client.get("/").get_data(as_text=True)
-    assert "legacy_invoice.pdf" in home
-    assert [job["id"] for job in client.get("/api/jobs").get_json()["jobs"]] == [
-        LEGACY_JOB
-    ]
-
-
-def test_signup_does_not_claim_legacy_data_when_disabled(tmp_path):
-    app = make_app(tmp_path, CLAIM_LEGACY_DATA=False)
-    legacy_template, legacy_record = _seed_legacy_rows(app)
-
-    client = app.test_client()
-    form = client.get("/signup").get_data(as_text=True)
-    assert "Existing documents on this device" not in form
-    response = signup(client, email="owner@example.com", name="Owner")
-    assert response.status_code == 302
-    owner = get_users(app)[0]
-
-    with app.app_context():
-        assert get_job(LEGACY_JOB)["user_id"] is None
-        assert get_saved_template(
-            legacy_template["id"], user_id=owner["id"]
-        ) is None
-        assert count_legacy_data() == {"jobs": 1, "templates": 1}
-        assert list_verified_records(
-            app.config["DATA_DIR"], user_id=owner["id"]
-        ) == []
-    home = client.get("/").get_data(as_text=True)
-    assert "legacy_invoice.pdf" not in home
-
-
 def test_claim_legacy_cli_command(tmp_path):
     app = make_app(tmp_path)
     legacy_template, legacy_record = _seed_legacy_rows(app)
@@ -202,102 +150,6 @@ def test_claim_legacy_cli_command(tmp_path):
     )
     assert unknown.exit_code != 0
     assert "No account exists with that email." in unknown.output
-
-
-def test_testing_legacy_bootstrap_creates_admin_and_claims_rows(tmp_path):
-    app = make_app(
-        tmp_path,
-        TESTING=True,
-        TESTING_LEGACY_AUTH=True,
-        DISPLAY_NAME="Navin",
-    )
-    legacy_template, legacy_record = _seed_legacy_rows(app)
-    assert get_users(app) == []
-
-    client = app.test_client()
-    home = client.get("/")
-    assert home.status_code == 200
-    html = home.get_data(as_text=True)
-    assert "Hello, Navin" in html
-    assert "legacy_invoice.pdf" in html
-
-    users = get_users(app)
-    assert len(users) == 1
-    legacy_user = users[0]
-    assert legacy_user["email"] == "legacy@localhost"
-    assert legacy_user["name"] == "Navin"
-    assert legacy_user["is_admin"] == 1
-    assert legacy_user["email_verified_at"] is not None
-
-    with app.app_context():
-        assert get_job(LEGACY_JOB)["user_id"] == legacy_user["id"]
-        assert get_saved_template(
-            legacy_template["id"], user_id=legacy_user["id"]
-        )
-        assert [record.id for record in list_verified_records(
-            app.config["DATA_DIR"], user_id=legacy_user["id"]
-        )] == [legacy_record.id]
-        assert count_legacy_data() == {"jobs": 0, "templates": 0}
-
-    assert client.get("/profile").status_code == 200
-    assert client.get("/settings").status_code == 200
-    assert len(get_users(app)) == 1
-
-
-def test_testing_legacy_user_is_never_activated_outside_testing(tmp_path):
-    app = make_app(
-        tmp_path,
-        TESTING=False,
-        TESTING_LEGACY_AUTH=True,
-        DISPLAY_NAME="Navin",
-    )
-    _seed_legacy_rows(app)
-    client = app.test_client()
-
-    root = client.get("/")
-    assert root.status_code == 302
-    assert "/signup" in root.headers["Location"]
-    api = client.get("/api/jobs")
-    assert api.status_code == 401
-    assert api.get_json()["error"] == "Authentication required."
-    assert client.get("/signup").status_code == 200
-
-    users = get_users(app)
-    assert users == []
-    with app.app_context():
-        assert get_job(LEGACY_JOB)["user_id"] is None
-        assert count_legacy_data() == {"jobs": 1, "templates": 1}
-
-
-def test_testing_legacy_bootstrap_stops_once_any_user_exists(tmp_path):
-    app = make_app(tmp_path, TESTING=True, TESTING_LEGACY_AUTH=True)
-    real = make_user(app, "real@example.com", "Real")
-    _seed_legacy_rows(app)
-
-    client = app.test_client()
-    root = client.get("/")
-    assert root.status_code == 302
-    assert "/login" in root.headers["Location"]
-    assert client.get("/api/jobs").status_code == 401
-
-    users = get_users(app)
-    assert [user["id"] for user in users] == [real["id"]]
-    with app.app_context():
-        assert get_job(LEGACY_JOB)["user_id"] is None
-        assert count_legacy_data() == {"jobs": 1, "templates": 1}
-
-    signed_in = logged_in_client(app, "real@example.com")
-    assert signed_in.get("/api/jobs").get_json()["jobs"] == []
-    assert signed_in.get(f"/api/jobs/{LEGACY_JOB}").status_code == 404
-
-
-def test_testing_legacy_bootstrap_disabled_by_flag(tmp_path):
-    app = make_app(tmp_path, TESTING=True, TESTING_LEGACY_AUTH=False)
-    client = app.test_client()
-    root = client.get("/")
-    assert root.status_code == 302
-    assert "/signup" in root.headers["Location"]
-    assert get_users(app) == []
 
 
 def test_migration_rebuilds_old_verified_records_with_per_user_unique(tmp_path):
@@ -364,7 +216,7 @@ def test_migration_rebuilds_old_verified_records_with_per_user_unique(tmp_path):
         )
 
         # Identical values are now allowed for different users...
-        for record_id, user_id in (("u1", "a" * 32), ("u2", "b" * 32)):
+        for record_id, user_id in (("u1", 1), ("u2", 2)):
             db.execute(
                 """
                 INSERT INTO verified_records (
@@ -381,7 +233,7 @@ def test_migration_rebuilds_old_verified_records_with_per_user_unique(tmp_path):
                     id, user_id, document_type, field_key, value, verified_at
                 ) VALUES ('u3', ?, 'invoice', 'total', '500.00', '2026-02-01T10:00:00')
                 """,
-                ("a" * 32,),
+                (1,),
             )
         db.rollback()
 
@@ -476,7 +328,7 @@ def test_sweep_respects_per_user_and_base_retention(tmp_path):
     default_user = make_user(app, "default@example.com", "Default")
     keeper = make_user(app, "keeper@example.com", "Keeper")
     with app.app_context():
-        accounts.update_user(keeper["id"], retention_days=2)
+        update_user(keeper["id"], retention_days=2)
 
     default_id = "a" * 32
     keeper_recent_id = "b" * 32
@@ -529,7 +381,7 @@ def test_user_retention_cannot_shorten_the_base_window(tmp_path):
     )
     user = make_user(app, "short@example.com", "Short")
     with app.app_context():
-        accounts.update_user(user["id"], retention_days=1)
+        update_user(user["id"], retention_days=1)
     job_id = "d" * 32
     _make_job(
         app,
@@ -558,7 +410,7 @@ def test_sweep_caps_user_retention_at_max_days(tmp_path):
     user = make_user(app, "cap@example.com", "Cap")
     # Simulates an old/bad DB value beyond the configured cap.
     with app.app_context():
-        accounts.update_user(user["id"], retention_days=50)
+        update_user(user["id"], retention_days=50)
     job_id = "e" * 32
     _make_job(
         app,
@@ -653,7 +505,7 @@ def test_history_lists_user_jobs_with_details_and_expiry(tmp_path):
 
     # Per-user retention extends expiry on both the page and API.
     with app.app_context():
-        accounts.update_user(alice["id"], retention_days=3)
+        update_user(alice["id"], retention_days=3)
     html = client.get("/history").get_data(as_text=True)
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
     assert "Stored files are removed automatically after 3 days" in text
@@ -760,7 +612,7 @@ def test_home_greeting_avatar_and_day_pills_are_per_user(tmp_path):
             alice["id"],
             FileStorage(stream=io.BytesIO(buffer.getvalue()), filename="a.png"),
         )
-        accounts.update_user(alice["id"], avatar_filename=filename)
+        update_user(alice["id"], avatar_filename=filename)
 
     alice_html = logged_in_client(app, "alice@example.com").get("/").get_data(
         as_text=True

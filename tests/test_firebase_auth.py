@@ -6,12 +6,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-pytest.skip(
-    "Firebase Google Sign-In is not wired into the merged local-auth build yet; "
-    "the suite is kept for the planned Firebase integration decision.",
-    allow_module_level=True,
-)
-
 from app import create_app
 from db import (
     get_db,

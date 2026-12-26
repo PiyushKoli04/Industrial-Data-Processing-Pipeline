@@ -1,18 +1,13 @@
 from __future__ import annotations
 
 import io
-import re
 import threading
 import time
 
 import pytest
 from PIL import Image
 
-from db import create_job, get_db, get_job
-from routes import profile as profile_routes
-from services import accounts
-from services.cleanup import delete_job_files
-from services.passwords import verify_password
+from db import create_job, get_db, get_job, get_user_by_id, update_user
 from services.profile import (
     AVATAR_SIZE,
     MAX_LOW_CONFIDENCE,
@@ -26,12 +21,9 @@ from services.verified_records import (
     list_verified_records,
 )
 from tests.account_helpers import (
-    DEFAULT_PASSWORD,
     csrf_for,
     csrf_header,
-    csrf_from,
     get_users,
-    login,
     logged_in_client,
     make_app,
     make_user,
@@ -39,21 +31,7 @@ from tests.account_helpers import (
 )
 from tests.phase2_fixtures import custom_schema
 
-import routes.auth as auth_routes
 import routes.profile as profile_module
-
-
-@pytest.fixture()
-def sent_emails(monkeypatch):
-    messages: list[dict[str, str]] = []
-
-    def fake_send(to: str, subject: str, body: str) -> bool:
-        messages.append({"to": to, "subject": subject, "body": body})
-        return True
-
-    monkeypatch.setattr(auth_routes, "send_email", fake_send)
-    monkeypatch.setattr(profile_module, "send_email", fake_send)
-    return messages
 
 
 def _png_bytes(size=(64, 64), color=(200, 60, 40)) -> bytes:
@@ -146,7 +124,7 @@ def test_profile_update_validation_and_preferences(tmp_path):
     )
     assert saved.status_code == 302
     with app.app_context():
-        row = accounts.get_user_by_id(user["id"])
+        row = get_user_by_id(user["id"])
         assert row["name"] == "Prefs Updated"
         assert row["default_template_id"] == own_template["id"]
         assert row["low_confidence_threshold"] == 0.50
@@ -155,14 +133,14 @@ def test_profile_update_validation_and_preferences(tmp_path):
     upper = update(low_confidence_threshold="0.95", retention_days="1")
     assert upper.status_code == 302
     with app.app_context():
-        row = accounts.get_user_by_id(user["id"])
+        row = get_user_by_id(user["id"])
         assert row["low_confidence_threshold"] == 0.95
         assert row["retention_days"] == 1
 
     cleared = update(retention_days="0")
     assert cleared.status_code == 302
     with app.app_context():
-        row = accounts.get_user_by_id(user["id"])
+        row = get_user_by_id(user["id"])
         assert row["retention_days"] is None
         assert row["default_template_id"] is None
 
@@ -206,7 +184,7 @@ def test_avatar_upload_serves_safe_png_and_can_be_removed(tmp_path):
     assert response.status_code == 302
     assert "avatar_saved=1" in response.headers["Location"]
     with app.app_context():
-        row = accounts.get_user_by_id(user["id"])
+        row = get_user_by_id(user["id"])
         assert row["avatar_filename"] == f"{user['id']}.png"
         avatar_path = avatar_file(app.config["DATA_DIR"], row["avatar_filename"])
         assert avatar_path is not None and avatar_path.is_file()
@@ -237,7 +215,7 @@ def test_avatar_upload_serves_safe_png_and_can_be_removed(tmp_path):
     with app.app_context():
         avatar_path = avatar_file(
             app.config["DATA_DIR"],
-            accounts.get_user_by_id(user["id"])["avatar_filename"],
+            get_user_by_id(user["id"])["avatar_filename"],
         )
         stored_bytes = avatar_path.read_bytes()
         assert b"Secret Photographer" not in stored_bytes
@@ -271,7 +249,7 @@ def test_avatar_upload_serves_safe_png_and_can_be_removed(tmp_path):
     assert removed.status_code == 302
     assert "avatar_removed=1" in removed.headers["Location"]
     with app.app_context():
-        assert accounts.get_user_by_id(user["id"])["avatar_filename"] is None
+        assert get_user_by_id(user["id"])["avatar_filename"] is None
         assert avatar_path is not None
         assert not avatar_path.is_file()
     assert client.get("/profile/avatar").status_code == 404
@@ -283,7 +261,7 @@ def test_avatar_upload_serves_safe_png_and_can_be_removed(tmp_path):
 
 def served_path(app, user_id):
     with app.app_context():
-        row = accounts.get_user_by_id(user_id)
+        row = get_user_by_id(user_id)
         path = avatar_file(app.config["DATA_DIR"], row["avatar_filename"])
         assert path is not None
         return path
@@ -327,122 +305,6 @@ def test_avatar_labels_large_limit_as_mb(tmp_path):
     assert "Avatar must be 2 MB or smaller." in oversized.get_data(as_text=True)
 
 
-def test_change_password_requires_current_and_signs_out_other_sessions(tmp_path):
-    app = make_app(tmp_path)
-    user = make_user(app, "pw@example.com", "Pw")
-    client = logged_in_client(app, "pw@example.com")
-    other_session = logged_in_client(app, "pw@example.com")
-    token = csrf_for(client, "/profile")
-
-    wrong = post_form(
-        client,
-        "/profile/password",
-        {
-            "current_password": "Wrong-Password-4821",
-            "new_password": "Copper-River-9042",
-            "confirm_password": "Copper-River-9042",
-        },
-        token,
-    )
-    assert wrong.status_code == 400
-    assert "Current password is incorrect." in wrong.get_data(as_text=True)
-
-    weak = post_form(
-        client,
-        "/profile/password",
-        {
-            "current_password": DEFAULT_PASSWORD,
-            "new_password": "short",
-            "confirm_password": "short",
-        },
-        token,
-    )
-    assert weak.status_code == 400
-    assert "at least 10" in weak.get_data(as_text=True).lower()
-
-    mismatch = post_form(
-        client,
-        "/profile/password",
-        {
-            "current_password": DEFAULT_PASSWORD,
-            "new_password": "Copper-River-9042",
-            "confirm_password": "Silver-River-9042",
-        },
-        token,
-    )
-    assert mismatch.status_code == 400
-    assert "Passwords do not match." in mismatch.get_data(as_text=True)
-
-    changed = post_form(
-        client,
-        "/profile/password",
-        {
-            "current_password": DEFAULT_PASSWORD,
-            "new_password": "Copper-River-9042",
-            "confirm_password": "Copper-River-9042",
-        },
-        token,
-    )
-    assert changed.status_code == 302
-    assert "password_changed=1" in changed.headers["Location"]
-
-    with app.app_context():
-        row = accounts.get_user_by_id(user["id"])
-        assert row["auth_version"] == 2
-        assert verify_password(row["password_hash"], "Copper-River-9042")
-        assert not verify_password(row["password_hash"], DEFAULT_PASSWORD)
-
-    # The session that changed the password stays signed in; others do not.
-    assert client.get("/profile").status_code == 200
-    assert other_session.get("/api/jobs").status_code == 401
-    assert other_session.get("/profile").status_code == 302
-
-    old_login = app.test_client()
-    assert (
-        login(old_login, email="pw@example.com", password=DEFAULT_PASSWORD).status_code
-        == 401
-    )
-    new_login = app.test_client()
-    assert (
-        login(new_login, email="pw@example.com", password="Copper-River-9042").status_code
-        == 302
-    )
-
-
-def test_change_email_race_with_taken_address_fails_cleanly(tmp_path, sent_emails):
-    app = make_app(tmp_path)
-    user = make_user(app, "race@example.com", "Race", email_verified=False)
-    client = logged_in_client(app, "race@example.com")
-    csrf = csrf_for(client, "/profile")
-
-    requested = post_form(
-        client,
-        "/profile/email",
-        {"new_email": "claimed@example.com", "current_password": DEFAULT_PASSWORD},
-        csrf,
-    )
-    assert requested.status_code == 302
-    assert len(sent_emails) == 1
-    token = re.search(r"token=([A-Za-z0-9_\-]+)", sent_emails[0]["body"]).group(1)
-
-    # Another account takes the address before the link is opened.
-    make_user(app, "claimed@example.com", "Claimed")
-
-    verify_page = client.get(f"/verify-email?token={token}")
-    assert verify_page.status_code == 200
-    confirmed = post_form(
-        client, "/verify-email", {"token": token}, csrf_from(verify_page)
-    )
-    assert confirmed.status_code == 400
-    assert "That email address cannot be used." in confirmed.get_data(as_text=True)
-
-    with app.app_context():
-        row = accounts.get_user_by_id(user["id"])
-        assert row["email"] == "race@example.com"
-        assert row["pending_email"] is None
-        assert accounts.get_user_by_email("claimed@example.com")["name"] == "Claimed"
-
-
 def _seed_owned_artifacts(app, user_id: str, job_id: str):
     paths = app.config["PATHS"]
     upload_dir = paths["uploads"] / job_id
@@ -457,11 +319,7 @@ def _seed_owned_artifacts(app, user_id: str, job_id: str):
     (paths["exports"] / f"batch_{job_id}.xlsx").write_bytes(b"batch")
 
 
-def _set_login_cookie_remember(client, response):
-    return response.headers.getlist("Set-Cookie")
-
-
-def test_delete_account_requires_password_shows_summary_and_removes_everything(
+def test_delete_account_shows_summary_and_removes_everything(
     tmp_path,
 ):
     app = make_app(tmp_path)
@@ -492,8 +350,6 @@ def test_delete_account_requires_password_shows_summary_and_removes_everything(
             value="222.00",
             user_id=bob["id"],
         )
-        accounts.create_email_token(alice["id"], "verify", 60)
-        accounts.record_login_failure("alice@example.com", "10.0.0.1")
 
     _seed_owned_artifacts(app, alice["id"], alice_job)
     _seed_owned_artifacts(app, bob["id"], bob_job)
@@ -505,7 +361,7 @@ def test_delete_account_requires_password_shows_summary_and_removes_everything(
     with app.app_context():
         avatar_path = avatar_file(
             app.config["DATA_DIR"],
-            accounts.get_user_by_id(alice["id"])["avatar_filename"],
+            get_user_by_id(alice["id"])["avatar_filename"],
         )
 
         summary = deletion_summary(alice["id"])
@@ -526,17 +382,7 @@ def test_delete_account_requires_password_shows_summary_and_removes_everything(
     assert "<dt>Verified records</dt><dd>1</dd>" in profile_html
     assert "<dt>Profile photo</dt><dd>Yes</dd>" in profile_html
 
-    wrong = post_form(
-        client, "/profile/delete", {"password": "Wrong-Password-4821"}, token
-    )
-    assert wrong.status_code == 400
-    assert "Password is incorrect." in wrong.get_data(as_text=True)
-    with app.app_context():
-        assert accounts.get_user_by_id(alice["id"]) is not None
-
-    deleted = post_form(
-        client, "/profile/delete", {"password": DEFAULT_PASSWORD}, token
-    )
+    deleted = post_form(client, "/profile/delete", {}, token)
     assert deleted.status_code == 302
     assert "/login" in deleted.headers["Location"]
     assert "deleted=1" in deleted.headers["Location"]
@@ -545,7 +391,7 @@ def test_delete_account_requires_password_shows_summary_and_removes_everything(
     assert "Your account and its documents have been deleted." in notice
 
     with app.app_context():
-        assert accounts.get_user_by_id(alice["id"]) is None
+        assert get_user_by_id(alice["id"]) is None
         assert get_job(alice_job) is None
         assert get_job(bob_job) is not None
         assert get_saved_template(alice_template["id"], user_id=alice["id"]) is None
@@ -558,20 +404,6 @@ def test_delete_account_requires_password_shows_summary_and_removes_everything(
         )
         assert alice_records == []
         assert [record.id for record in bob_records] == [bob_record.id]
-        db = get_db()
-        assert (
-            db.execute(
-                "SELECT COUNT(*) FROM email_tokens WHERE user_id = ?", (alice["id"],)
-            ).fetchone()[0]
-            == 0
-        )
-        assert (
-            db.execute(
-                "SELECT COUNT(*) FROM login_failures WHERE email = ?",
-                ("alice@example.com",),
-            ).fetchone()[0]
-            == 0
-        )
 
     paths = app.config["PATHS"]
     assert not (paths["uploads"] / alice_job).exists()
@@ -615,9 +447,7 @@ def test_account_deletion_cancels_queued_job(tmp_path):
     try:
         client = logged_in_client(app, "queued@example.com")
         token = csrf_for(client, "/profile")
-        response = post_form(
-            client, "/profile/delete", {"password": DEFAULT_PASSWORD}, token
-        )
+        response = post_form(client, "/profile/delete", {}, token)
         assert response.status_code == 302
         assert future.cancel_calls == 1
     finally:
@@ -626,7 +456,7 @@ def test_account_deletion_cancels_queued_job(tmp_path):
             runner._futures.pop(job_id, None)
 
     with app.app_context():
-        assert accounts.get_user_by_id(alice["id"]) is None
+        assert get_user_by_id(alice["id"]) is None
         assert get_job(job_id) is None
     assert not (app.config["PATHS"]["uploads"] / job_id).exists()
 
@@ -661,9 +491,7 @@ def test_account_deletion_waits_for_running_job(tmp_path):
         client = logged_in_client(app, "running@example.com")
         token = csrf_for(client, "/profile")
         started = time.monotonic()
-        response = post_form(
-            client, "/profile/delete", {"password": DEFAULT_PASSWORD}, token
-        )
+        response = post_form(client, "/profile/delete", {}, token)
         elapsed = time.monotonic() - started
         worker.join(timeout=2)
         assert response.status_code == 302
@@ -676,7 +504,7 @@ def test_account_deletion_waits_for_running_job(tmp_path):
         worker.join(timeout=1)
 
     with app.app_context():
-        assert accounts.get_user_by_id(alice["id"]) is None
+        assert get_user_by_id(alice["id"]) is None
         assert get_job(job_id) is None
 
 
@@ -697,9 +525,7 @@ def test_account_deletion_returns_409_when_job_stays_running(tmp_path):
     try:
         client = logged_in_client(app, "stuck@example.com")
         token = csrf_for(client, "/profile")
-        response = post_form(
-            client, "/profile/delete", {"password": DEFAULT_PASSWORD}, token
-        )
+        response = post_form(client, "/profile/delete", {}, token)
         assert response.status_code == 409
         assert "still processing" in response.get_data(as_text=True)
         assert future.cancel_calls == 1
@@ -709,7 +535,7 @@ def test_account_deletion_returns_409_when_job_stays_running(tmp_path):
             runner._futures.pop(job_id, None)
 
     with app.app_context():
-        assert accounts.get_user_by_id(alice["id"]) is not None
+        assert get_user_by_id(alice["id"]) is not None
         assert get_job(job_id) is not None
     assert (app.config["PATHS"]["uploads"] / job_id / "source.pdf").is_file()
 
@@ -751,20 +577,3 @@ def test_cancel_or_wait_jobs_handles_pending_and_running_jobs():
             runner._active.difference_update({pending_id, running_id})
             runner._futures.pop(pending_id, None)
             runner._futures.pop(running_id, None)
-
-
-def test_remember_me_sets_httponly_persistent_cookie(tmp_path):
-    app = make_app(tmp_path)
-    make_user(app, "remember@example.com", "Remember")
-    client = app.test_client()
-    response = login(
-        client, email="remember@example.com", password=DEFAULT_PASSWORD, remember=True
-    )
-    assert response.status_code == 302
-    cookie_headers = response.headers.getlist("Set-Cookie")
-    cookies = "\n".join(cookie_headers)
-    assert "remember_token=" in cookies
-    assert "session=" in cookies
-    assert "HttpOnly" in cookies
-    assert "SameSite=Lax" in cookies
-    assert any("Expires=" in header for header in cookie_headers)

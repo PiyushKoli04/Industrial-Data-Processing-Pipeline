@@ -2,7 +2,7 @@
 {% block title %}Dashboard · {{ app_name }}{% endblock %}
 
 {% block content %}
-{% set counts = namespace(successful=0, active=0, exported=0, processing=0, review=0, ready=0, failed=0) %}
+{% set counts = namespace(successful=0, active=0, exported=0) %}
 {% for job in jobs %}
   {% if job.status in ('review', 'ready', 'exported') %}
     {% set counts.successful = counts.successful + 1 %}
@@ -12,15 +12,6 @@
   {% endif %}
   {% if job.status == 'exported' %}
     {% set counts.exported = counts.exported + 1 %}
-  {% endif %}
-  {% if job.status == 'processing' %}
-    {% set counts.processing = counts.processing + 1 %}
-  {% elif job.status == 'review' %}
-    {% set counts.review = counts.review + 1 %}
-  {% elif job.status == 'ready' %}
-    {% set counts.ready = counts.ready + 1 %}
-  {% elif job.status == 'failed' %}
-    {% set counts.failed = counts.failed + 1 %}
   {% endif %}
 {% endfor %}
 {% set greeting_name = current_user.name.split()[0] if current_user and current_user.name else display_name %}
@@ -44,16 +35,29 @@
         </button>
       </label>
       <span class="offline-chip{% if processing_mode == 'online' %} offline-chip--online{% endif %}"><span class="status-dot" aria-hidden="true"></span> {{ 'Connected' if processing_mode == 'online' else 'Standard' }}</span>
-      <a class="profile-chip" href="{{ url_for('profile.profile_page') }}" title="Open your profile">
-        <span class="profile-chip__avatar" aria-hidden="true">
-          {% if current_user_avatar_url %}
-            <img src="{{ current_user_avatar_url }}" alt="">
+      {% if firebase_auth_enabled and current_user %}
+        <div class="profile-chip profile-chip--account" title="Signed in as {{ profile_name }}">
+          {% if current_user.avatar_filename %}
+            <img class="profile-chip__avatar profile-chip__avatar--image" src="{{ current_user_avatar_url }}" alt="Profile photo for {{ profile_name }}">
+          {% elif current_user.picture %}
+            <img class="profile-chip__avatar profile-chip__avatar--image" src="{{ current_user.picture }}" alt="" referrerpolicy="no-referrer">
           {% else %}
-            {{ display_name[:1]|upper }}
+            <span class="profile-chip__avatar" aria-hidden="true">{{ profile_name[:1]|upper }}</span>
           {% endif %}
+          <span class="profile-chip__name">{{ profile_name }}</span>
+          <form class="profile-chip__form" action="{{ url_for('auth.logout') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="profile-chip__signout" type="submit" aria-label="Sign out" title="Sign out">
+              <svg class="icon" aria-hidden="true"><use href="#i-logout"></use></svg>
+            </button>
+          </form>
+        </div>
+      {% else %}
+        <span class="profile-chip" title="Signed in as {{ display_name }}">
+          <span class="profile-chip__avatar" aria-hidden="true">{{ display_name[:1]|upper }}</span>
+          <span class="profile-chip__name">{{ display_name }}</span>
         </span>
-        <span class="profile-chip__name">{{ display_name }}</span>
-      </a>
+      {% endif %}
     </div>
   </header>
 
@@ -121,9 +125,7 @@
           <div class="upload-mode-strip__head">
             <span class="upload-mode-strip__label">Processing Mode</span>
             {% if is_admin %}
-              <a class="upload-mode-strip__link" href="{{ url_for('pages.settings') }}#mode-card">Change in Settings</a>
-            {% else %}
-              <span class="upload-mode-strip__link">Managed by an administrator</span>
+            <a class="upload-mode-strip__link" href="{{ url_for('pages.settings') }}#mode-card">Change in Settings</a>
             {% endif %}
           </div>
           <div class="upload-mode-options" role="group" aria-label="Current processing mode">
@@ -303,19 +305,19 @@
     <div class="documents-toolbar">
       <div class="status-filters">
         <button class="status-pill status-pill--all is-active" data-status="" aria-pressed="true" aria-label="Show all jobs">
-          <span>All</span> <span class="status-count">{{ jobs|length }}</span>
+          <span>All</span> <span class="status-count">5</span>
         </button>
         <button class="status-pill" data-status="processing" aria-pressed="false" aria-label="Show processing jobs">
-          <span>Processing</span> <span class="status-count">{{ counts.processing }}</span>
+          <span>Processing</span> <span class="status-count">0</span>
         </button>
         <button class="status-pill" data-status="review" aria-pressed="false" aria-label="Show needs review jobs">
-          <span>Needs review</span> <span class="status-count">{{ counts.review }}</span>
+          <span>Needs review</span> <span class="status-count">0</span>
         </button>
         <button class="status-pill" data-status="ready" aria-pressed="false" aria-label="Show ready jobs">
-          <span>Ready</span> <span class="status-count">{{ counts.ready }}</span>
+          <span>Ready</span> <span class="status-count">0</span>
         </button>
         <button class="status-pill" data-status="failed" aria-pressed="false" aria-label="Show failed jobs">
-          <span>Failed</span> <span class="status-count">{{ counts.failed }}</span>
+          <span>Failed</span> <span class="status-count">0</span>
         </button>
       </div>
 

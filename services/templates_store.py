@@ -26,8 +26,8 @@ def _serialise(template: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_saved_templates(user_id: str | None = None) -> list[dict[str, Any]]:
-    """Return all valid saved output templates."""
+def list_saved_templates(user_id: int | None = None) -> list[dict[str, Any]]:
+    """Return all valid saved output templates, optionally scoped to a user."""
     templates = []
     for row in list_templates(user_id=user_id):
         try:
@@ -39,9 +39,9 @@ def list_saved_templates(user_id: str | None = None) -> list[dict[str, Any]]:
 
 def get_saved_template(
     template_id: str,
-    user_id: str | None = None,
+    user_id: int | None = None,
 ) -> dict[str, Any] | None:
-    """Return a single saved template belonging to the user, or None."""
+    """Return a single saved template by id, optionally scoped to a user."""
     row = get_template(template_id, user_id=user_id)
     return _serialise(row) if row is not None else None
 
@@ -49,9 +49,9 @@ def get_saved_template(
 def save_schema_template(
     name: str,
     schema: OutputSchema,
-    user_id: str | None = None,
+    user_id: int | None = None,
 ) -> dict[str, Any]:
-    """Validate and save a new schema template for the user."""
+    """Validate and save a new schema template to the database."""
     cleaned = " ".join((name or "").split()).strip()
     if not cleaned:
         raise TemplateError("Template name is required.")
@@ -67,6 +67,9 @@ def save_schema_template(
     return _serialise(row)
 
 
-def delete_schema_template(template_id: str, user_id: str | None = None) -> bool:
-    """Delete a saved template belonging to the user and return whether it existed."""
+def delete_schema_template(
+    template_id: str,
+    user_id: int | None = None,
+) -> bool:
+    """Delete a saved template by id and return whether it existed."""
     return delete_template(template_id, user_id=user_id)

@@ -4,8 +4,7 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
-from flask import Blueprint, abort, current_app, redirect, render_template, request, url_for
-from flask_login import current_user
+from flask import Blueprint, abort, current_app, g, redirect, render_template, request, url_for
 
 from config import BASE_DIR
 from db import (
@@ -36,6 +35,26 @@ from services.storage import UnsafePathError, safe_job_dir, safe_join
 bp = Blueprint("pages", __name__)
 
 
+def _uid() -> int | None:
+    """Return the signed-in user's integer ID, or None without user auth."""
+    user = getattr(g, "user", None)
+    if user is None:
+        return None
+    return int(user["id"])
+
+
+def _low_confidence_threshold() -> float:
+    """Return the signed-in user's threshold, falling back to the app default."""
+    user = getattr(g, "user", None)
+    value = user.get("low_confidence_threshold") if user is not None else None
+    if value is not None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            pass
+    return float(current_app.config["LOW_CONFIDENCE_THRESHOLD"])
+
+
 def _today_label() -> str:
     """Format today's date as a human-readable heading string."""
     today = date.today()
@@ -48,7 +67,7 @@ def _get_setting(key: str, default: str | None = None) -> str | None:
     return _get_setting_direct(get_db(), key, default)
 
 
-def _week_days(user_id: str) -> list[dict[str, object]]:
+def _week_days(user_id: int | None = None) -> list[dict[str, object]]:
     """Build daily job count summaries for the trailing seven days."""
     today = date.today()
     start = today - timedelta(days=6)
@@ -74,7 +93,7 @@ def _week_days(user_id: str) -> list[dict[str, object]]:
 @bp.get("/")
 def home():
     """Render the home dashboard with recent jobs and seven-day counts."""
-    jobs = list_jobs(limit=50, user_id=current_user.id)
+    jobs = list_jobs(limit=50, user_id=_uid())
     for job in jobs:
         job["doc_type"] = (
             document_type_meta(job["document_type"], job.get("document_type_confidence"))
@@ -84,7 +103,7 @@ def home():
     return render_template(
         "index.html",
         jobs=jobs,
-        days=_week_days(current_user.id),
+        days=_week_days(_uid()),
         today_label=_today_label(),
         status_meta=status_meta,
     )
@@ -216,7 +235,7 @@ def _document_type_meta(result: dict | None) -> dict[str, object]:
 @bp.get("/jobs/<job_id>")
 def job_detail(job_id: str):
     """Render the status and extracted pages detail view for a job."""
-    job = get_job(job_id, user_id=current_user.id)
+    job = get_job(job_id, user_id=_uid())
     if job is None:
         abort(404)
 
@@ -265,20 +284,10 @@ def job_detail(job_id: str):
     )
 
 
-def _low_confidence_threshold() -> float:
-    user_value = getattr(current_user, "low_confidence_threshold", None)
-    if user_value is not None:
-        try:
-            return float(user_value)
-        except (TypeError, ValueError):
-            pass
-    return float(current_app.config["LOW_CONFIDENCE_THRESHOLD"])
-
-
 @bp.get("/jobs/<job_id>/review")
 def review(job_id: str):
     """Render the interactive review workspace for a completed job."""
-    job = get_job(job_id, user_id=current_user.id)
+    job = get_job(job_id, user_id=_uid())
     if job is None:
         abort(404)
     result, page_items = _job_artifacts(job)
@@ -309,7 +318,7 @@ def review(job_id: str):
 @bp.get("/templates")
 def templates():
     """Render the saved schema templates listing page."""
-    rows = list_templates(user_id=current_user.id)
+    rows = list_templates(user_id=_uid())
     cards = []
     for row in rows:
         column_count = 0
@@ -335,7 +344,7 @@ def templates():
 @bp.get("/stats")
 def stats():
     """Render aggregate processing statistics and status breakdowns."""
-    data = get_stats(user_id=current_user.id)
+    data = get_stats(user_id=_uid())
     breakdown = [
         {
             "status": status,
@@ -413,7 +422,10 @@ def settings():
     remote = remote_configuration()
     return render_template(
         "settings.html",
-        is_admin=bool(getattr(current_user, "is_admin", False)),
+        is_admin=bool(
+            getattr(g, "user", None) is None
+            or getattr(g, "user").get("is_admin")
+        ),
         settings={
             "mode": "Connected" if mode == "online" else "Standard",
             "mode_key": mode,
@@ -454,8 +466,9 @@ def settings():
 
 @bp.get("/history")
 def history():
+    """Render the signed-in user's searchable, paginated document history."""
     user_row = get_db().execute(
-        "SELECT retention_days FROM users WHERE id = ?", (current_user.id,)
+        "SELECT retention_days FROM users WHERE id = ?", (_uid(),)
     ).fetchone()
     user_retention_days = user_row["retention_days"] if user_row else None
     base_hours = float(current_app.config.get("RETENTION_HOURS", 24))
@@ -463,7 +476,15 @@ def history():
 
     search = (request.args.get("q") or "").strip()[:100]
     status = (request.args.get("status") or "").strip()
-    if status and status not in ("queued", "processing", "review", "ready", "exported", "failed", "expired"):
+    if status and status not in (
+        "queued",
+        "processing",
+        "review",
+        "ready",
+        "exported",
+        "failed",
+        "expired",
+    ):
         status = ""
     date_from = (request.args.get("date_from") or "").strip()
     date_to = (request.args.get("date_to") or "").strip()
@@ -478,8 +499,10 @@ def history():
                 date_to = ""
                 break
     exported_raw = (request.args.get("exported") or "").strip().lower()
-    exported = True if exported_raw in {"1", "true", "yes"} else (
-        False if exported_raw in {"0", "false", "no"} else None
+    exported = (
+        True
+        if exported_raw in {"1", "true", "yes"}
+        else (False if exported_raw in {"0", "false", "no"} else None)
     )
 
     try:
@@ -488,7 +511,7 @@ def history():
         page = 1
     per_page = 10
     filters = {
-        "user_id": current_user.id,
+        "user_id": _uid(),
         "search": search or None,
         "status": status or None,
         "date_from": date_from or None,

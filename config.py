@@ -20,6 +20,24 @@ class Settings(BaseSettings):
     display_name: str = "Navin"
     secret_key: str = "docu-sheet-local-dev-change-me"
     site_password: str = ""
+
+    # Firebase Authentication (Google Sign-In). Disabled by default so local
+    # desktop/offline use and the existing SITE_PASSWORD gate keep working.
+    firebase_auth_enabled: bool = False
+    firebase_api_key: str = ""
+    firebase_auth_domain: str = ""
+    firebase_project_id: str = ""
+    firebase_app_id: str = ""
+    firebase_storage_bucket: str = ""
+    firebase_messaging_sender_id: str = ""
+    firebase_measurement_id: str = ""
+    firebase_service_account_json: str = ""
+    firebase_service_account_file: str = ""
+    firebase_client_email: str = ""
+    firebase_private_key: str = ""
+    allowed_emails: str = ""
+    allowed_email_domains: str = ""
+
     data_dir: Path = BASE_DIR / "data"
     app_mode: str = "offline"
     max_upload_mb: int = 50
@@ -69,30 +87,12 @@ class Settings(BaseSettings):
     ml_timeout: int = 120
     ml_verified_records: bool = False
 
-    # Authentication, sessions and email.
-    claim_legacy_data: bool = False
-    site_url: str = ""
-    session_lifetime_hours: int = 12
-    remember_days: int = 30
-    reset_token_minutes: int = 60
-    verify_token_minutes: int = 1440
-    require_email_verification: bool = False
-    dev_email_links: bool = True
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_username: str = ""
-    smtp_password: str = ""
-    smtp_from: str = ""
-    smtp_use_tls: bool = True
-    smtp_use_ssl: bool = False
-    lockout_threshold: int = 5
-    lockout_window_minutes: int = 15
-    lockout_minutes: int = 15
-    rate_limit_storage_uri: str = "memory://"
+    # Per-user retention and profile preferences.
     max_user_retention_days: int = 90
     avatar_max_kb: int = 2048
     account_delete_wait_seconds: float = 30.0
 
 
 def load_settings() -> Settings:
+    """Load application settings from environment variables and .env."""
     return Settings()

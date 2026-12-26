@@ -18,7 +18,7 @@ from services.storage import UnsafePathError, safe_join
 MIN_LOW_CONFIDENCE = 0.50
 MAX_LOW_CONFIDENCE = 0.95
 AVATAR_SIZE = 512
-_AVATAR_FILENAME_RE = re.compile(r"^[a-f0-9]{32}\.png$")
+_AVATAR_FILENAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\.png$")
 _ALLOWED_FORMATS = {"PNG", "JPEG", "WEBP"}
 
 
@@ -43,7 +43,7 @@ def avatar_file(data_dir: str | Path, filename: str | None) -> Path | None:
 
 def save_avatar(
     data_dir: str | Path,
-    user_id: str,
+    user_id: int,
     upload: Any,
     *,
     max_kb: int = 2048,
@@ -124,7 +124,7 @@ def _job_artifact_count(data_dir: Path, job_id: str) -> int:
     return count
 
 
-def deletion_summary(user_id: str) -> dict[str, Any]:
+def deletion_summary(user_id: int) -> dict[str, Any]:
     db = get_db()
     user = db.execute(
         "SELECT email, avatar_filename FROM users WHERE id = ?", (user_id,)
@@ -179,7 +179,7 @@ def deletion_summary(user_id: str) -> dict[str, Any]:
     }
 
 
-def delete_account_data(user_id: str, data_dir: str | Path) -> dict[str, int]:
+def delete_account_data(user_id: int, data_dir: str | Path) -> dict[str, int]:
     """Delete a user's rows and files. Jobs must already be stopped."""
     data_dir = Path(data_dir)
     db = get_db()
@@ -219,8 +219,6 @@ def delete_account_data(user_id: str, data_dir: str | Path) -> dict[str, int]:
     db.execute("DELETE FROM jobs WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM templates WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM verified_records WHERE user_id = ?", (user_id,))
-    db.execute("DELETE FROM email_tokens WHERE user_id = ?", (user_id,))
-    db.execute("DELETE FROM login_failures WHERE email = ?", (str(user["email"]),))
     db.execute("DELETE FROM users WHERE id = ?", (user_id,))
     db.commit()
 
