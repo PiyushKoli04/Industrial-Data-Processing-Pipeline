@@ -24,7 +24,7 @@
       Stored files are removed automatically after
       <strong>{{ retention_hours|round|int }} hour{% if (retention_hours|round|int) != 1 %}s{% endif %}</strong>.
     {% endif %}
-    <a href="{{ url_for('profile.profile_page') }}#profile-retention">Change retention</a>
+    {% if current_user %}<a href="{{ url_for('profile.profile_page') }}#profile-retention">Change retention</a>{% endif %}
   </p>
 
   {% if error %}

@@ -94,6 +94,32 @@ def env(tmp_path):
     }
 
 
+def test_disabled_firebase_local_mode_hides_profile_and_redirects_home(tmp_path):
+    app = make_app(tmp_path, FIREBASE_AUTH_ENABLED=False)
+    client = app.test_client()
+
+    home = client.get("/")
+    assert home.status_code == 200
+    html = home.get_data(as_text=True)
+    assert 'href="/profile"' not in html
+    assert "Change in Settings" in html
+
+    history = client.get("/history")
+    assert history.status_code == 200
+    history_html = history.get_data(as_text=True)
+    assert 'href="/profile"' not in history_html
+    assert "Change retention" not in history_html
+
+    profile = client.get("/profile")
+    assert profile.status_code == 302
+    assert profile.headers["Location"].endswith("/")
+
+    # Local anonymous mode still treats the single workspace owner as admin.
+    settings = client.get("/api/settings")
+    assert settings.status_code == 200
+    assert settings.get_json() == {"auto_approve": "0"}
+
+
 def test_anonymous_requests_require_login_for_pages_and_apis(env):
     app = env["app"]
     client = app.test_client()

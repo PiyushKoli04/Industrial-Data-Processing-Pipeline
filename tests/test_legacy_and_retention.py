@@ -9,12 +9,14 @@ import pytest
 from werkzeug.datastructures import FileStorage
 
 from db import (
+    SCHEMA,
     claim_legacy_data,
     connect_db,
     count_legacy_data,
     create_job,
     get_db,
     get_job,
+    get_or_create_user,
     init_db,
     update_user,
 )
@@ -245,6 +247,151 @@ def test_migration_rebuilds_old_verified_records_with_per_user_unique(tmp_path):
             ).fetchone()[0]
             == 1
         )
+
+
+def test_migration_rebuilds_local_auth_users_as_firebase_users(tmp_path):
+    data_dir = tmp_path / "data"
+    old_user_id = "a" * 32
+    connection = connect_db(data_dir)
+    try:
+        connection.execute(
+            """
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                avatar_filename TEXT,
+                default_template_id TEXT,
+                low_confidence_threshold REAL,
+                retention_days INTEGER,
+                email_verified_at TEXT,
+                pending_email TEXT,
+                is_admin INTEGER NOT NULL DEFAULT 0,
+                auth_version INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO users (
+                id, email, name, password_hash, avatar_filename,
+                low_confidence_threshold, retention_days, is_admin,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                old_user_id,
+                "old@example.com",
+                "Old User",
+                "hash",
+                "old-avatar.png",
+                0.8,
+                7,
+                1,
+                "2026-01-01T10:00:00",
+                "2026-01-02T10:00:00",
+            ),
+        )
+        connection.executescript(SCHEMA)
+        connection.execute(
+            """
+            INSERT INTO jobs (
+                id, file_name, file_ext, status, created_at, updated_at, user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "old-job",
+                "old.pdf",
+                "pdf",
+                "review",
+                "2026-01-01T10:00:00",
+                "2026-01-01T10:00:00",
+                old_user_id,
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO templates (id, name, schema_json, created_at, user_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("old-template", "Old Template", "{}", "2026-01-01T10:00:00", old_user_id),
+        )
+        connection.execute(
+            """
+            INSERT INTO verified_records (
+                id, user_id, document_type, field_key, value, verified_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "old-record",
+                old_user_id,
+                "invoice",
+                "total",
+                "10.00",
+                "2026-01-01T10:00:00",
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    app = make_app(tmp_path)
+
+    with app.app_context():
+        db = get_db()
+        columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(users)")
+        }
+        assert "firebase_uid" in columns
+        assert "picture" in columns
+        assert "last_login_at" in columns
+        assert "password_hash" not in columns
+        user = db.execute(
+            "SELECT * FROM users WHERE email = 'old@example.com'"
+        ).fetchone()
+        assert isinstance(user["id"], int)
+        assert user["firebase_uid"] == f"legacy:{old_user_id}"
+        assert user["name"] == "Old User"
+        assert user["avatar_filename"] == "old-avatar.png"
+        assert user["low_confidence_threshold"] == 0.8
+        assert user["retention_days"] == 7
+        assert user["is_admin"] == 1
+        assert get_job("old-job")["user_id"] == user["id"]
+        assert (
+            db.execute(
+                "SELECT user_id FROM templates WHERE id = 'old-template'"
+            ).fetchone()["user_id"]
+            == user["id"]
+        )
+        assert (
+            db.execute(
+                "SELECT user_id FROM verified_records WHERE id = 'old-record'"
+            ).fetchone()["user_id"]
+            == user["id"]
+        )
+
+        # First Google sign-in with the same email links the migrated row.
+        linked = get_or_create_user(
+            firebase_uid="firebase-uid-new",
+            email="OLD@example.com",
+            name="Old User",
+            picture="https://example.com/photo.png",
+        )
+        assert linked["id"] == user["id"]
+        assert linked["firebase_uid"] == "firebase-uid-new"
+        assert linked["is_admin"] == 1
+        assert linked["picture"] == "https://example.com/photo.png"
+        assert db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
+
+    # Running the migration again leaves the rebuilt table untouched.
+    again = make_app(tmp_path)
+    with again.app_context():
+        db = get_db()
+        assert db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
+        assert get_job("old-job")["user_id"] == 1
 
 
 def test_effective_retention_helper_rules():

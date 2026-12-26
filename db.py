@@ -43,6 +43,24 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 """
 
+_USERS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    firebase_uid TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    picture TEXT NOT NULL DEFAULT '',
+    avatar_filename TEXT,
+    default_template_id TEXT,
+    low_confidence_threshold REAL,
+    retention_days INTEGER,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+"""
+
 SCHEMA = JOBS_TABLE_SQL + """
 CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
@@ -75,23 +93,7 @@ CREATE TABLE IF NOT EXISTS verified_records (
 
 CREATE INDEX IF NOT EXISTS idx_verified_records_lookup
     ON verified_records (document_type, field_key);
-
-CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    firebase_uid TEXT NOT NULL UNIQUE,
-    email TEXT NOT NULL,
-    name TEXT NOT NULL DEFAULT '',
-    picture TEXT NOT NULL DEFAULT '',
-    avatar_filename TEXT,
-    default_template_id TEXT,
-    low_confidence_threshold REAL,
-    retention_days INTEGER,
-    is_admin INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    last_login_at TEXT
-);
-
+""" + _USERS_TABLE_SQL + """
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_nocase
     ON users (email COLLATE NOCASE);
 """
@@ -295,8 +297,104 @@ _USER_COLUMN_MIGRATIONS = {
 }
 
 
+def _users_table_needs_rebuild(db: sqlite3.Connection) -> bool:
+    """Return whether an existing users table uses the old local-auth schema."""
+    info = db.execute("PRAGMA table_info(users)").fetchall()
+    if not info:
+        return False
+    columns = {row["name"] for row in info}
+    id_type = next(
+        (str(row["type"] or "").upper() for row in info if row["name"] == "id"),
+        "",
+    )
+    return (
+        "firebase_uid" not in columns
+        or "picture" not in columns
+        or "last_login_at" not in columns
+        or "password_hash" in columns
+        or "INT" not in id_type
+    )
+
+
+def _rebuild_users_table(db: sqlite3.Connection) -> None:
+    """Convert a local-password users table to the Firebase-backed schema."""
+    old_rows = [
+        dict(row)
+        for row in db.execute("SELECT * FROM users ORDER BY rowid").fetchall()
+    ]
+    db.execute("DROP TABLE IF EXISTS users_migration_old")
+    db.execute("ALTER TABLE users RENAME TO users_migration_old")
+    db.execute(_USERS_TABLE_SQL)
+    now = _now()
+    id_map: dict[str, int] = {}
+    email_owner: dict[str, int] = {}
+    firebase_uids: set[str] = set()
+    for position, old in enumerate(old_rows, start=1):
+        old_id = old.get("id")
+        old_key = str(old_id) if old_id is not None else f"__missing_{position}"
+        email = str(old.get("email") or "").strip()
+        normalized_email = email.lower()
+        if not normalized_email:
+            normalized_email = f"legacy-{position}@invalid.local"
+            email = normalized_email
+        existing_id = email_owner.get(normalized_email)
+        if existing_id is not None:
+            # Merge case-insensitive duplicate accounts into the first row.
+            id_map[old_key] = existing_id
+            continue
+        firebase_uid = str(old.get("firebase_uid") or "").strip()
+        if not firebase_uid or firebase_uid in firebase_uids:
+            firebase_uid = f"legacy:{old_key}"
+            suffix = 1
+            while firebase_uid in firebase_uids:
+                suffix += 1
+                firebase_uid = f"legacy:{old_key}:{suffix}"
+        firebase_uids.add(firebase_uid)
+        created_at = str(old.get("created_at") or now)
+        updated_at = str(old.get("updated_at") or created_at)
+        cursor = db.execute(
+            """
+            INSERT INTO users (
+                firebase_uid, email, name, picture, avatar_filename,
+                default_template_id, low_confidence_threshold, retention_days,
+                is_admin, created_at, updated_at, last_login_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                firebase_uid,
+                email,
+                str(old.get("name") or ""),
+                str(old.get("picture") or ""),
+                old.get("avatar_filename"),
+                old.get("default_template_id"),
+                old.get("low_confidence_threshold"),
+                old.get("retention_days"),
+                1 if old.get("is_admin") else 0,
+                created_at,
+                updated_at,
+                old.get("last_login_at"),
+            ),
+        )
+        new_id = int(cursor.lastrowid)
+        id_map[old_key] = new_id
+        email_owner[normalized_email] = new_id
+    for table in ("jobs", "templates", "verified_records"):
+        for old_key, new_id in id_map.items():
+            db.execute(
+                f"UPDATE {table} SET user_id = ? WHERE user_id = ?",
+                (new_id, old_key),
+            )
+    db.execute("DROP TABLE users_migration_old")
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_nocase "
+        "ON users (email COLLATE NOCASE)"
+    )
+
+
 def _migrate_users(db: sqlite3.Connection) -> None:
     """Add profile, preference and admin columns to an existing users table."""
+    if _users_table_needs_rebuild(db):
+        _rebuild_users_table(db)
     columns = {
         row["name"]
         for row in db.execute("PRAGMA table_info(users)").fetchall()

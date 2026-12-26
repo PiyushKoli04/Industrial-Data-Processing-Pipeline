@@ -35,10 +35,12 @@
         <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-archive"></use></svg></span>
         <span>History</span>
       </a>
+      {% if current_user %}
       <a class="rail-link {% if active_nav == 'profile' %}is-active{% endif %}" href="{{ url_for('profile.profile_page') }}" {% if active_nav == 'profile' %}aria-current="page"{% endif %}>
         <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
         <span>Profile</span>
       </a>
+      {% endif %}
       <a class="rail-link {% if active_nav == 'stats' %}is-active{% endif %}" href="{{ url_for('pages.stats') }}" {% if active_nav == 'stats' %}aria-current="page"{% endif %}>
         <span class="rail-glyph"><svg class="icon" aria-hidden="true"><use href="#i-stats"></use></svg></span>
         <span>Statistics</span>

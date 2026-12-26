@@ -92,6 +92,10 @@ def _context(row: dict, **extra) -> dict:
 @bp.get("/profile")
 def profile_page():
     """Render the signed-in user's profile and preferences form."""
+    if getattr(g, "user", None) is None:
+        # Firebase is disabled in local anonymous mode, where there is no
+        # account or profile to show.
+        return redirect(url_for("pages.home"))
     row = _row()
     return render_template("profile.html", **_context(row))
 
