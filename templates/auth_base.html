@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#F7F6FD">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
+</head>
+<body class="login-page login-page--auth">
+  {% include "partials/icon_sprite.html" %}
+  <a class="skip-link" href="#auth-card">Skip to form</a>
+
+  <main class="login-shell login-shell--single">
+    <section class="login-card login-card--auth" id="auth-card" aria-labelledby="auth-title">
+      <a class="login-brand" href="{{ url_for('pages.home') }}" aria-label="{{ app_name }} home">
+        <span class="login-brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="34" height="34" fill="none">
+            <defs>
+              <linearGradient id="auth-logo-gradient" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#7C6BFF"/>
+                <stop offset="1" stop-color="#4938E8"/>
+              </linearGradient>
+            </defs>
+            <rect width="32" height="32" rx="9" fill="url(#auth-logo-gradient)"/>
+            <path d="M10 8.5h7.2c4.3 0 7.3 2.9 7.3 7.5s-3 7.5-7.3 7.5H10V8.5Z" stroke="#FFFFFF" stroke-width="2.6" stroke-linejoin="round"/>
+            <path d="M15.2 13.2h2.3c1.7 0 2.8 1.1 2.8 2.8s-1.1 2.8-2.8 2.8h-2.3v-5.6Z" fill="#FFFFFF"/>
+          </svg>
+        </span>
+        <span class="login-brand__copy">
+          <strong>{{ app_name }}</strong>
+          <small>Document studio</small>
+        </span>
+      </a>
+
+      {% block auth_content %}{% endblock %}
+    </section>
+  </main>
+</body>
+</html>

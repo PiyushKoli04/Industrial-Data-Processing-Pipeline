@@ -17,7 +17,11 @@
         <h1>{{ user.name }}<span class="title-dot">.</span></h1>
         <p class="profile-head__meta">
           {{ user.email }}
-          <span class="status-chip status-chip--mint"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg> Google sign-in</span>
+          {% if user.has_local_password %}
+            <span class="status-chip status-chip--mint"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg> {{ 'Google + password' if user.has_firebase_identity else 'Email & password' }}</span>
+          {% elif user.has_firebase_identity %}
+            <span class="status-chip status-chip--mint"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg> Google sign-in</span>
+          {% endif %}
           {% if user.is_admin %}
             <span class="status-chip status-chip--lilac">Admin</span>
           {% endif %}
@@ -38,7 +42,45 @@
   {% endif %}
 
   <div class="profile-grid">
-    <section class="profile-card" aria-labelledby="profile-details-title">
+    <section class="profile-card profile-card--avatar" aria-labelledby="profile-avatar-title">
+      <p class="eyebrow">Profile photo</p>
+      <h2 id="profile-avatar-title">Avatar</h2>
+      <p class="profile-card__intro">PNG, JPG or WebP up to {{ (avatar_max_kb / 1024)|round(1) }} MB. Images are resized and stripped of metadata.</p>
+
+      <div class="avatar-card">
+        <div class="avatar-card__preview">
+          {% if avatar_url %}
+            <img src="{{ avatar_url }}" alt="Current profile photo for {{ user.name }}" width="72" height="72">
+          {% else %}
+            <span class="avatar-card__initials" aria-hidden="true">{{ user.name[:1]|upper }}</span>
+          {% endif %}
+        </div>
+        <div class="avatar-card__body">
+          {% if form == 'avatar' and form_errors %}
+            <div class="form-notice form-notice--error" role="alert">{{ form_errors.avatar }}</div>
+          {% endif %}
+          <form class="profile-form avatar-card__upload" method="post" action="{{ url_for('profile.upload_avatar') }}" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="form-field" for="profile-avatar-file">
+              <span>Choose an image</span>
+              <input id="profile-avatar-file" name="avatar" type="file" accept="image/png,image/jpeg,image/webp"
+                     data-max-kb="{{ avatar_max_kb }}" required>
+            </label>
+            <div class="profile-form__actions">
+              <button class="btn btn--dark" type="submit">Upload photo</button>
+            </div>
+          </form>
+          {% if avatar_url %}
+            <form class="avatar-card__remove" method="post" action="{{ url_for('profile.delete_avatar') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn--light btn--small" type="submit">Remove photo</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    <section class="profile-card profile-card--preferences" aria-labelledby="profile-details-title">
       <p class="eyebrow">Preferences</p>
       <h2 id="profile-details-title">Document defaults</h2>
       <p class="profile-card__intro">These settings only apply to your account.</p>
@@ -96,37 +138,63 @@
       </form>
     </section>
 
-    <section class="profile-card" aria-labelledby="profile-avatar-title">
-      <p class="eyebrow">Profile photo</p>
-      <h2 id="profile-avatar-title">Avatar</h2>
-      <p class="profile-card__intro">PNG, JPG or WebP up to {{ (avatar_max_kb / 1024)|round(1) }} MB. Images are resized and stripped of metadata.</p>
-
-      {% if form == 'avatar' and form_errors %}
-        <div class="form-notice form-notice--error" role="alert">{{ form_errors.avatar }}</div>
-      {% endif %}
-      <form class="profile-form" method="post" action="{{ url_for('profile.upload_avatar') }}" enctype="multipart/form-data">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label class="form-field" for="profile-avatar-file">
-          <span>Choose an image</span>
-          <input id="profile-avatar-file" name="avatar" type="file" accept="image/png,image/jpeg,image/webp"
-                 data-max-kb="{{ avatar_max_kb }}" required>
-        </label>
-        <div class="profile-form__actions">
-          <button class="btn btn--dark" type="submit">Upload photo</button>
-        </div>
-      </form>
-      {% if avatar_url %}
-        <form method="post" action="{{ url_for('profile.delete_avatar') }}">
+    <section class="profile-card profile-card--security" aria-labelledby="profile-signin-title">
+      <p class="eyebrow">Sign-in &amp; security</p>
+      {% if user.has_local_password %}
+        <h2 id="profile-signin-title">Change password</h2>
+        <p class="profile-card__intro">You can sign in with <strong>{{ user.email }}</strong> and your password. Changing it signs out your other sessions.</p>
+        {% if form == 'password' and form_errors.password %}
+          <div class="form-notice form-notice--error" role="alert">{{ form_errors.password }}</div>
+        {% endif %}
+        <form class="profile-form" method="post" action="{{ url_for('profile.change_password') }}" novalidate>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="btn btn--light btn--small" type="submit">Remove photo</button>
-        </form>
-      {% endif %}
-    </section>
 
-    <section class="profile-card" aria-labelledby="profile-signin-title">
-      <p class="eyebrow">Sign-in details</p>
-      <h2 id="profile-signin-title">Google account</h2>
-      <p class="profile-card__intro">You sign in with <strong>{{ user.email }}</strong> through Google. Manage your password, email address and two-factor settings in your Google Account.</p>
+          <label class="form-field" for="profile-current-password">
+            <span>Current password</span>
+            <input id="profile-current-password" name="current_password" type="password" autocomplete="current-password"
+                   maxlength="256" required
+                   {% if form == 'password' and form_errors.current_password %}aria-invalid="true" aria-describedby="profile-current-password-error"{% endif %}>
+            {% if form == 'password' and form_errors.current_password %}<small class="form-error" id="profile-current-password-error">{{ form_errors.current_password }}</small>{% endif %}
+          </label>
+
+          <label class="form-field" for="profile-new-password">
+            <span>New password</span>
+            <input id="profile-new-password" name="new_password" type="password" autocomplete="new-password"
+                   minlength="10" maxlength="256" required
+                   {% if form == 'password' and form_errors.new_password %}aria-invalid="true" aria-describedby="profile-new-password-error"{% endif %}>
+            {% if form == 'password' and form_errors.new_password %}<small class="form-error" id="profile-new-password-error">{{ form_errors.new_password }}</small>{% endif %}
+            <small class="form-hint">At least 10 characters. Avoid common passwords and words from your name or email.</small>
+          </label>
+
+          <label class="form-field" for="profile-confirm-password">
+            <span>Confirm new password</span>
+            <input id="profile-confirm-password" name="confirm_password" type="password" autocomplete="new-password"
+                   minlength="10" maxlength="256" required
+                   {% if form == 'password' and form_errors.confirm_password %}aria-invalid="true" aria-describedby="profile-confirm-password-error"{% endif %}>
+            {% if form == 'password' and form_errors.confirm_password %}<small class="form-error" id="profile-confirm-password-error">{{ form_errors.confirm_password }}</small>{% endif %}
+          </label>
+
+          <button class="btn btn--dark" type="submit">
+            <svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg>
+            Change password
+          </button>
+        </form>
+        {% if user.has_firebase_identity %}
+          <p class="profile-card__note">This account also signs in with Google. Your Google Account password and two-factor settings are managed in your Google Account, not here.</p>
+        {% endif %}
+      {% elif user.has_firebase_identity %}
+        <h2 id="profile-signin-title">Google account</h2>
+        <p class="profile-card__intro">You sign in with <strong>{{ user.email }}</strong> through Google. This account has no DocuSheet password. Manage your password, email address and two-factor settings in your Google Account.</p>
+        {% if form == 'password' and form_errors.password %}
+          <div class="form-notice form-notice--error" role="alert">{{ form_errors.password }}</div>
+        {% endif %}
+      {% else %}
+        <h2 id="profile-signin-title">Account security</h2>
+        <p class="profile-card__intro">This account does not have a local password configured.</p>
+        {% if form == 'password' and form_errors.password %}
+          <div class="form-notice form-notice--error" role="alert">{{ form_errors.password }}</div>
+        {% endif %}
+      {% endif %}
     </section>
 
     <section class="profile-card profile-card--danger" aria-labelledby="profile-delete-title">

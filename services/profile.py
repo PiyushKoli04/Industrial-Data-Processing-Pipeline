@@ -219,6 +219,9 @@ def delete_account_data(user_id: int, data_dir: str | Path) -> dict[str, int]:
     db.execute("DELETE FROM jobs WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM templates WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM verified_records WHERE user_id = ?", (user_id,))
+    db.execute("DELETE FROM local_credentials WHERE user_id = ?", (user_id,))
+    db.execute("DELETE FROM email_tokens WHERE user_id = ?", (user_id,))
+    db.execute("DELETE FROM login_failures WHERE email = ?", (user["email"],))
     db.execute("DELETE FROM users WHERE id = ?", (user_id,))
     db.commit()
 

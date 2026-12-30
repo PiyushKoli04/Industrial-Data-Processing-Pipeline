@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     # Firebase Authentication (Google Sign-In). Disabled by default so local
     # desktop/offline use and the existing SITE_PASSWORD gate keep working.
     firebase_auth_enabled: bool = False
+    # Enable the app login screen for email/password accounts without
+    # Firebase. When Firebase is enabled, email/password login is always
+    # available alongside Google sign-in.
+    local_auth_enabled: bool = False
     firebase_api_key: str = ""
     firebase_auth_domain: str = ""
     firebase_project_id: str = ""
@@ -86,6 +90,24 @@ class Settings(BaseSettings):
     ml_service_token: str = ""
     ml_timeout: int = 120
     ml_verified_records: bool = False
+
+    # Local email/password authentication, sessions and email delivery.
+    claim_legacy_data: bool = False
+    site_url: str = ""
+    session_lifetime_hours: int = 12
+    reset_token_minutes: int = 60
+    dev_email_links: bool = True
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    lockout_threshold: int = 5
+    lockout_window_minutes: int = 15
+    lockout_minutes: int = 15
+    rate_limit_storage_uri: str = "memory://"
 
     # Per-user retention and profile preferences.
     max_user_retention_days: int = 90

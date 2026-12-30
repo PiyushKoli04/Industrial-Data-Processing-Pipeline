@@ -1,0 +1,69 @@
+{% extends "auth_base.html" %}
+{% block title %}Create account · {{ app_name }}{% endblock %}
+
+{% block auth_content %}
+<p class="eyebrow">{{ 'Set up your workspace' if first_account else 'Join your workspace' }}</p>
+<h1 id="auth-title">Create account<span class="title-dot">.</span></h1>
+<p class="login-copy">Upload documents, review extracted values and export clean spreadsheets.</p>
+
+{% if first_account %}
+  <div class="login-notice" role="note">This is the first account on this device, so it also manages global settings.</div>
+{% endif %}
+{% if claim_enabled and legacy_counts.jobs %}
+  <div class="login-notice" role="note">
+    Existing documents on this device ({{ legacy_counts.jobs }} job{% if legacy_counts.jobs != 1 %}s{% endif %},
+    {{ legacy_counts.templates }} template{% if legacy_counts.templates != 1 %}s{% endif %}) will be linked to this new account.
+  </div>
+{% endif %}
+{% if errors %}
+  <div class="login-notice login-notice--error" role="alert">Please fix the highlighted fields and try again.</div>
+{% endif %}
+
+<form class="login-email-form" method="post" action="{{ url_for('auth.signup') }}" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+
+  <label class="login-field" for="signup-name">
+    <span>Your name</span>
+    <input id="signup-name" name="name" type="text" autocomplete="name" maxlength="100"
+           required value="{{ values.name or '' }}"
+           {% if errors.name %}aria-invalid="true" aria-describedby="signup-name-error"{% endif %}>
+    {% if errors.name %}<small class="login-field__error" id="signup-name-error">{{ errors.name }}</small>{% endif %}
+  </label>
+
+  <label class="login-field" for="signup-email">
+    <span>Email address</span>
+    <input id="signup-email" name="email" type="email" autocomplete="email" inputmode="email"
+           maxlength="254" required value="{{ values.email or '' }}"
+           {% if errors.email %}aria-invalid="true" aria-describedby="signup-email-error"{% endif %}>
+    {% if errors.email %}<small class="login-field__error" id="signup-email-error">{{ errors.email }}</small>{% endif %}
+  </label>
+
+  <label class="login-field" for="signup-password">
+    <span>Password</span>
+    <input id="signup-password" name="password" type="password" autocomplete="new-password"
+           minlength="10" maxlength="256" required
+           {% if errors.password %}aria-invalid="true" aria-describedby="signup-password-error"{% endif %}>
+    {% if errors.password %}<small class="login-field__error" id="signup-password-error">{{ errors.password }}</small>{% endif %}
+    <small class="login-field__hint">At least 10 characters. Avoid common passwords and words from your name or email.</small>
+  </label>
+
+  <label class="login-field" for="signup-confirm">
+    <span>Confirm password</span>
+    <input id="signup-confirm" name="confirm_password" type="password" autocomplete="new-password"
+           minlength="10" maxlength="256" required
+           {% if errors.confirm_password %}aria-invalid="true" aria-describedby="signup-confirm-error"{% endif %}>
+    {% if errors.confirm_password %}<small class="login-field__error" id="signup-confirm-error">{{ errors.confirm_password }}</small>{% endif %}
+  </label>
+
+  <button class="login-submit" type="submit">
+    <span>Create account</span>
+    <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+  </button>
+</form>
+
+<p class="login-switch">
+  Already have an account?
+  <a class="login-link" href="{{ url_for('auth.login', next=next_url) if next_url else url_for('auth.login') }}">Sign in</a>
+</p>
+{% endblock %}

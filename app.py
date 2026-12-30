@@ -20,6 +20,7 @@ from flask import (
 
 from config import load_settings
 from db import claim_legacy_data, close_db, get_user_by_email, get_user_by_id, init_db
+from extensions import limiter
 from routes import api_bp, auth_bp, pages_bp, profile_bp
 from services.firebase_auth import (
     FirebaseConfigError,
@@ -44,6 +45,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         DISPLAY_NAME=settings.display_name,
         APP_VERSION=APP_VERSION,
         FIREBASE_AUTH_ENABLED=settings.firebase_auth_enabled,
+        LOCAL_AUTH_ENABLED=settings.local_auth_enabled,
         FIREBASE_API_KEY=settings.firebase_api_key,
         FIREBASE_AUTH_DOMAIN=settings.firebase_auth_domain,
         FIREBASE_PROJECT_ID=settings.firebase_project_id,
@@ -102,6 +104,22 @@ def create_app(test_config: dict | None = None) -> Flask:
         ML_SERVICE_TOKEN=settings.ml_service_token,
         ML_TIMEOUT=settings.ml_timeout,
         ML_VERIFIED_RECORDS=settings.ml_verified_records,
+        CLAIM_LEGACY_DATA=settings.claim_legacy_data,
+        SITE_URL=settings.site_url,
+        SESSION_LIFETIME_HOURS=settings.session_lifetime_hours,
+        RESET_TOKEN_MINUTES=settings.reset_token_minutes,
+        DEV_EMAIL_LINKS=settings.dev_email_links,
+        SMTP_HOST=settings.smtp_host,
+        SMTP_PORT=settings.smtp_port,
+        SMTP_USERNAME=settings.smtp_username,
+        SMTP_PASSWORD=settings.smtp_password,
+        SMTP_FROM=settings.smtp_from,
+        SMTP_USE_TLS=settings.smtp_use_tls,
+        SMTP_USE_SSL=settings.smtp_use_ssl,
+        LOCKOUT_THRESHOLD=settings.lockout_threshold,
+        LOCKOUT_WINDOW_MINUTES=settings.lockout_window_minutes,
+        LOCKOUT_MINUTES=settings.lockout_minutes,
+        RATELIMIT_STORAGE_URI=settings.rate_limit_storage_uri,
     )
     if test_config:
         app.config.update(test_config)
@@ -110,13 +128,20 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(
+        hours=max(1, int(app.config.get("SESSION_LIFETIME_HOURS") or 12))
+    )
+    app.config["IS_RENDER"] = bool(os.environ.get("RENDER"))
     app.config["DATA_DIR"] = str(Path(app.config["DATA_DIR"]).resolve())
     app.config["PATHS"] = ensure_data_dirs(Path(app.config["DATA_DIR"]))
 
+    if "RATELIMIT_ENABLED" not in (test_config or {}):
+        app.config["RATELIMIT_ENABLED"] = not bool(app.config.get("TESTING"))
+    limiter.init_app(app)
+
     # Render terminates TLS at its proxy, so mark the session cookie Secure
     # there. Local HTTP runs (and tests) keep the default.
-    if os.environ.get("RENDER"):
+    if app.config["IS_RENDER"]:
         app.config["SESSION_COOKIE_SECURE"] = True
 
     app.teardown_appcontext(close_db)
@@ -130,6 +155,17 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     site_password = str(app.config.get("SITE_PASSWORD") or "").strip()
     firebase_auth_enabled = is_firebase_enabled(app.config)
+    local_auth_setting = app.config.get("LOCAL_AUTH_ENABLED", False)
+    if isinstance(local_auth_setting, str):
+        local_auth_enabled = local_auth_setting.strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+    else:
+        local_auth_enabled = bool(local_auth_setting)
+    app_login_enabled = firebase_auth_enabled or local_auth_enabled
 
     if firebase_auth_enabled:
         try:
@@ -148,20 +184,21 @@ def create_app(test_config: dict | None = None) -> Flask:
             "SECRET_KEY must be set to a strong random value on Render."
         )
 
-    if os.environ.get("RENDER") and not site_password and not firebase_auth_enabled:
+    if os.environ.get("RENDER") and not site_password and not app_login_enabled:
         # Fail closed instead of exposing document uploads on a public host.
         raise RuntimeError(
             "SITE_PASSWORD or Firebase Authentication must be configured "
-            "before deploying on Render. Add SITE_PASSWORD or the Firebase "
-            "environment variables in the Render dashboard and redeploy."
+            "before deploying on Render. Add SITE_PASSWORD, enable local "
+            "email/password authentication, or set the Firebase environment "
+            "variables in the Render dashboard and redeploy."
         )
 
-    if site_password and firebase_auth_enabled:
+    if site_password and app_login_enabled:
         app.logger.warning(
-            "SITE_PASSWORD is ignored while Firebase Authentication is enabled."
+            "SITE_PASSWORD is ignored while account sign-in is enabled."
         )
 
-    if site_password and not firebase_auth_enabled:
+    if site_password and not app_login_enabled:
 
         @app.before_request
         def require_site_password():
@@ -183,7 +220,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 {"WWW-Authenticate": 'Basic realm="DocuSheet", charset="UTF-8"'},
             )
 
-    if firebase_auth_enabled:
+    if app_login_enabled:
 
         @app.before_request
         def load_user_and_require_login():
@@ -193,8 +230,20 @@ def create_app(test_config: dict | None = None) -> Flask:
             if user_id is not None:
                 user = get_user_by_id(user_id)
                 session_uid = session.get("firebase_uid")
-                if user is None or (
-                    session_uid and user.get("firebase_uid") != session_uid
+                session_version = session.get("auth_version")
+                version_mismatch = False
+                if user is not None:
+                    try:
+                        expected_version = int(session_version or 1)
+                        version_mismatch = expected_version != int(
+                            user.get("auth_version") or 1
+                        )
+                    except (TypeError, ValueError):
+                        version_mismatch = True
+                if (
+                    user is None
+                    or version_mismatch
+                    or (session_uid and user.get("firebase_uid") != session_uid)
                 ):
                     session.clear()
                 else:
@@ -206,6 +255,10 @@ def create_app(test_config: dict | None = None) -> Flask:
             # The login page and auth endpoints handle their own access rules.
             if request.path in {
                 "/login",
+                "/signup",
+                "/forgot-password",
+                "/reset-password",
+                "/auth/login",
                 "/auth/firebase",
                 "/auth/logout",
                 "/logout",

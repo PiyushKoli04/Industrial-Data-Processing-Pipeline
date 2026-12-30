@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -96,6 +97,42 @@ CREATE INDEX IF NOT EXISTS idx_verified_records_lookup
 """ + _USERS_TABLE_SQL + """
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_nocase
     ON users (email COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS local_credentials (
+    user_id INTEGER PRIMARY KEY,
+    password_hash TEXT NOT NULL,
+    email_verified_at TEXT,
+    pending_email TEXT,
+    auth_version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_tokens (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    purpose TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    new_email TEXT,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_tokens_user_purpose
+    ON email_tokens (user_id, purpose);
+CREATE INDEX IF NOT EXISTS idx_email_tokens_hash
+    ON email_tokens (token_hash);
+
+CREATE TABLE IF NOT EXISTS login_failures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL,
+    ip TEXT NOT NULL DEFAULT '',
+    attempted_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_login_failures_email
+    ON login_failures (email, attempted_at);
 """
 
 
@@ -316,7 +353,7 @@ def _users_table_needs_rebuild(db: sqlite3.Connection) -> bool:
     )
 
 
-def _rebuild_users_table(db: sqlite3.Connection) -> None:
+def _rebuild_users_table(db: sqlite3.Connection) -> dict[str, int]:
     """Convert a local-password users table to the Firebase-backed schema."""
     old_rows = [
         dict(row)
@@ -378,6 +415,25 @@ def _rebuild_users_table(db: sqlite3.Connection) -> None:
         new_id = int(cursor.lastrowid)
         id_map[old_key] = new_id
         email_owner[normalized_email] = new_id
+        # Preserve local password credentials that used to live on users.
+        if old.get("password_hash"):
+            db.execute(
+                """
+                INSERT OR REPLACE INTO local_credentials (
+                    user_id, password_hash, email_verified_at, pending_email,
+                    auth_version, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_id,
+                    old["password_hash"],
+                    old.get("email_verified_at"),
+                    old.get("pending_email"),
+                    int(old.get("auth_version") or 1),
+                    created_at,
+                    updated_at,
+                ),
+            )
     for table in ("jobs", "templates", "verified_records"):
         for old_key, new_id in id_map.items():
             db.execute(
@@ -389,12 +445,130 @@ def _rebuild_users_table(db: sqlite3.Connection) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_nocase "
         "ON users (email COLLATE NOCASE)"
     )
+    return id_map
+
+
+_EMAIL_TOKENS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS email_tokens (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    purpose TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    new_email TEXT,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+"""
+
+_LOGIN_FAILURES_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS login_failures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL,
+    ip TEXT NOT NULL DEFAULT '',
+    attempted_at TEXT NOT NULL
+);
+"""
+
+
+def _migrate_local_auth_tables(
+    db: sqlite3.Connection, id_map: dict[str, int] | None = None
+) -> None:
+    """Convert legacy TEXT-id local-auth token/lockout tables in place."""
+    token_info = db.execute("PRAGMA table_info(email_tokens)").fetchall()
+    token_columns = {row["name"] for row in token_info}
+    user_id_type = next(
+        (
+            str(row["type"] or "").upper()
+            for row in token_info
+            if row["name"] == "user_id"
+        ),
+        "",
+    )
+    expected_tokens = {
+        "id",
+        "user_id",
+        "purpose",
+        "token_hash",
+        "new_email",
+        "expires_at",
+        "used_at",
+        "created_at",
+    }
+    if token_info and (
+        "INT" not in user_id_type or not expected_tokens.issubset(token_columns)
+    ):
+        old_rows = [dict(row) for row in db.execute("SELECT * FROM email_tokens")]
+        db.execute("DROP TABLE IF EXISTS email_tokens_migration_old")
+        db.execute("ALTER TABLE email_tokens RENAME TO email_tokens_migration_old")
+        db.execute(_EMAIL_TOKENS_TABLE_SQL)
+        for old in old_rows:
+            old_user_id = str(old.get("user_id") or "")
+            mapped: int | None = None
+            if id_map and old_user_id in id_map:
+                mapped = id_map[old_user_id]
+            else:
+                if old_user_id.isdigit():
+                    candidate = db.execute(
+                        "SELECT id FROM users WHERE id = ?", (int(old_user_id),)
+                    ).fetchone()
+                    if candidate is not None:
+                        mapped = int(candidate["id"])
+                if mapped is None and old_user_id:
+                    candidate = db.execute(
+                        "SELECT id FROM users WHERE firebase_uid = ?",
+                        (f"legacy:{old_user_id}",),
+                    ).fetchone()
+                    if candidate is not None:
+                        mapped = int(candidate["id"])
+            if mapped is None:
+                continue
+            db.execute(
+                """
+                INSERT OR IGNORE INTO email_tokens (
+                    id, user_id, purpose, token_hash, new_email,
+                    expires_at, used_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    old.get("id"),
+                    mapped,
+                    old.get("purpose"),
+                    old.get("token_hash"),
+                    old.get("new_email"),
+                    old.get("expires_at"),
+                    old.get("used_at"),
+                    old.get("created_at"),
+                ),
+            )
+        db.execute("DROP TABLE email_tokens_migration_old")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_email_tokens_user_purpose "
+        "ON email_tokens (user_id, purpose)"
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_email_tokens_hash ON email_tokens (token_hash)"
+    )
+
+    failure_info = db.execute("PRAGMA table_info(login_failures)").fetchall()
+    failure_columns = {row["name"] for row in failure_info}
+    expected_failures = {"id", "email", "ip", "attempted_at"}
+    if failure_info and not expected_failures.issubset(failure_columns):
+        db.execute("DROP TABLE IF EXISTS login_failures_migration_old")
+        db.execute("ALTER TABLE login_failures RENAME TO login_failures_migration_old")
+        db.execute(_LOGIN_FAILURES_TABLE_SQL)
+        db.execute("DROP TABLE login_failures_migration_old")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_login_failures_email "
+        "ON login_failures (email, attempted_at)"
+    )
 
 
 def _migrate_users(db: sqlite3.Connection) -> None:
     """Add profile, preference and admin columns to an existing users table."""
+    id_map: dict[str, int] | None = None
     if _users_table_needs_rebuild(db):
-        _rebuild_users_table(db)
+        id_map = _rebuild_users_table(db)
     columns = {
         row["name"]
         for row in db.execute("PRAGMA table_info(users)").fetchall()
@@ -402,6 +576,7 @@ def _migrate_users(db: sqlite3.Connection) -> None:
     for name, definition in _USER_COLUMN_MIGRATIONS.items():
         if name not in columns:
             db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
+    _migrate_local_auth_tables(db, id_map)
 
 
 def current_user_id() -> int | None:
@@ -934,6 +1109,53 @@ def _normalize_user_email(email: Any) -> str:
     return str(email or "").strip().lower()
 
 
+def _local_credentials_for(user_id: int) -> dict[str, Any] | None:
+    """Return the local-auth credential row for a user, if present."""
+    try:
+        row = get_db().execute(
+            "SELECT * FROM local_credentials WHERE user_id = ?", (int(user_id),)
+        ).fetchone()
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+    return dict(row) if row is not None else None
+
+
+def _merge_user_row(row: Any) -> dict[str, Any] | None:
+    """Merge Firebase user columns with optional local credential fields."""
+    if row is None:
+        return None
+    user = dict(row)
+    creds = _local_credentials_for(int(user["id"]))
+    firebase_uid = str(user.get("firebase_uid") or "")
+    is_local_placeholder = firebase_uid.startswith(("local:", "legacy:"))
+    if creds is not None:
+        user["password_hash"] = creds.get("password_hash")
+        user["email_verified_at"] = creds.get("email_verified_at")
+        user["pending_email"] = creds.get("pending_email")
+        user["auth_version"] = int(creds.get("auth_version") or 1)
+    else:
+        user["password_hash"] = None
+        user["email_verified_at"] = None
+        user["pending_email"] = None
+        user["auth_version"] = 1
+    has_firebase_identity = bool(firebase_uid) and not is_local_placeholder
+    has_local_password = bool(user.get("password_hash"))
+    user["has_local_password"] = has_local_password
+    user["has_firebase_identity"] = has_firebase_identity
+    user["auth_provider"] = (
+        "google"
+        if has_firebase_identity and not has_local_password
+        else "local"
+    )
+    # Google verifies email addresses itself; local credentials track verification
+    # explicitly. A linked account is considered verified when either is true.
+    user["email_verified"] = bool(
+        user.get("email_verified_at") or has_firebase_identity
+    )
+    user["is_firebase_user"] = has_firebase_identity
+    return user
+
+
 def get_user_by_id(user_id: Any) -> dict[str, Any] | None:
     """Return one persisted user by integer primary key, or None."""
     try:
@@ -941,7 +1163,7 @@ def get_user_by_id(user_id: Any) -> dict[str, Any] | None:
     except (TypeError, ValueError):
         return None
     row = get_db().execute("SELECT * FROM users WHERE id = ?", (key,)).fetchone()
-    return dict(row) if row else None
+    return _merge_user_row(row) if row else None
 
 
 def get_user_by_firebase_uid(firebase_uid: str) -> dict[str, Any] | None:
@@ -952,7 +1174,7 @@ def get_user_by_firebase_uid(firebase_uid: str) -> dict[str, Any] | None:
     row = get_db().execute(
         "SELECT * FROM users WHERE firebase_uid = ?", (uid,)
     ).fetchone()
-    return dict(row) if row else None
+    return _merge_user_row(row) if row else None
 
 
 def get_user_by_email(email: str) -> dict[str, Any] | None:
@@ -963,34 +1185,168 @@ def get_user_by_email(email: str) -> dict[str, Any] | None:
     row = get_db().execute(
         "SELECT * FROM users WHERE email = ? COLLATE NOCASE", (normalized,)
     ).fetchone()
-    return dict(row) if row else None
+    return _merge_user_row(row) if row else None
+
+
+_USER_UPDATE_FIELDS = {
+    "firebase_uid",
+    "email",
+    "name",
+    "picture",
+    "avatar_filename",
+    "default_template_id",
+    "low_confidence_threshold",
+    "retention_days",
+    "is_admin",
+}
+_CREDENTIAL_UPDATE_FIELDS = {
+    "password_hash",
+    "email_verified_at",
+    "pending_email",
+    "auth_version",
+}
 
 
 def update_user(user_id: int, **fields: Any) -> dict[str, Any] | None:
-    """Update mutable profile fields for one user and return the fresh row."""
-    allowed = {
-        "firebase_uid",
-        "email",
-        "name",
-        "picture",
-        "avatar_filename",
-        "default_template_id",
-        "low_confidence_threshold",
-        "retention_days",
-        "is_admin",
+    """Update mutable profile and credential fields for one user."""
+    key = int(user_id)
+    updates = {k: v for k, v in fields.items() if k in _USER_UPDATE_FIELDS}
+    credential_updates = {
+        k: v for k, v in fields.items() if k in _CREDENTIAL_UPDATE_FIELDS
     }
-    updates = {key: value for key, value in fields.items() if key in allowed}
-    if not updates:
-        return get_user_by_id(user_id)
+    if not updates and not credential_updates:
+        return get_user_by_id(key)
     db = get_db()
-    updates["updated_at"] = _now()
-    assignments = ", ".join(f"{key} = ?" for key in updates)
-    db.execute(
-        f"UPDATE users SET {assignments} WHERE id = ?",
-        (*updates.values(), int(user_id)),
-    )
+    now = _now()
+    if updates:
+        updates["updated_at"] = now
+        assignments = ", ".join(f"{name} = ?" for name in updates)
+        db.execute(
+            f"UPDATE users SET {assignments} WHERE id = ?",
+            (*updates.values(), key),
+        )
+    if credential_updates:
+        existing = db.execute(
+            "SELECT user_id FROM local_credentials WHERE user_id = ?", (key,)
+        ).fetchone()
+        if existing is None and "password_hash" in credential_updates:
+            db.execute(
+                """
+                INSERT INTO local_credentials (
+                    user_id, password_hash, email_verified_at, pending_email,
+                    auth_version, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    key,
+                    credential_updates.get("password_hash") or "",
+                    credential_updates.get("email_verified_at"),
+                    credential_updates.get("pending_email"),
+                    int(credential_updates.get("auth_version") or 1),
+                    now,
+                    now,
+                ),
+            )
+        elif existing is not None:
+            assignments = ", ".join(
+                f"{name} = ?" for name in credential_updates
+            )
+            db.execute(
+                f"UPDATE local_credentials SET {assignments}, updated_at = ? "
+                "WHERE user_id = ?",
+                (*credential_updates.values(), now, key),
+            )
     db.commit()
-    return get_user_by_id(user_id)
+    return get_user_by_id(key)
+
+
+def count_users() -> int:
+    """Return the total number of accounts."""
+    return int(get_db().execute("SELECT COUNT(*) FROM users").fetchone()[0])
+
+
+def create_local_user(
+    email: str,
+    name: str = "",
+    *,
+    password_hash: str,
+    is_admin: bool | None = None,
+    email_verified: bool = False,
+) -> dict[str, Any]:
+    """Create a local email/password account alongside Firebase users."""
+    normalized_email = _normalize_user_email(email)
+    if not normalized_email:
+        raise ValueError("email is required")
+    db = get_db()
+    now = _now()
+    if is_admin is None:
+        is_admin = count_users() == 0
+    clean_name = " ".join(str(name or "").split()).strip()
+    if not clean_name:
+        clean_name = normalized_email.split("@", 1)[0]
+    clean_name = clean_name[:100]
+    firebase_uid = f"local:{uuid.uuid4().hex}"
+    try:
+        cursor = db.execute(
+            """
+            INSERT INTO users (
+                firebase_uid, email, name, picture, is_admin,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, '', ?, ?, ?)
+            """,
+            (
+                firebase_uid,
+                normalized_email,
+                clean_name,
+                1 if is_admin else 0,
+                now,
+                now,
+            ),
+        )
+        user_id = int(cursor.lastrowid)
+        db.execute(
+            """
+            INSERT INTO local_credentials (
+                user_id, password_hash, email_verified_at, pending_email,
+                auth_version, created_at, updated_at
+            ) VALUES (?, ?, ?, NULL, 1, ?, ?)
+            """,
+            (user_id, password_hash, now if email_verified else None, now, now),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    user = get_user_by_id(user_id)
+    if user is None:  # pragma: no cover - defensive
+        raise RuntimeError("user was not created")
+    return user
+
+
+def bump_auth_version(user_id: int) -> int | None:
+    """Increment a local account's auth version and return the new value."""
+    key = int(user_id)
+    db = get_db()
+    now = _now()
+    db.execute(
+        "UPDATE local_credentials SET auth_version = auth_version + 1, "
+        "updated_at = ? WHERE user_id = ?",
+        (now, key),
+    )
+    db.execute("UPDATE users SET updated_at = ? WHERE id = ?", (now, key))
+    db.commit()
+    row = db.execute(
+        "SELECT auth_version FROM local_credentials WHERE user_id = ?", (key,)
+    ).fetchone()
+    return int(row["auth_version"]) if row else None
+
+
+def delete_local_user_rows(user_id: int) -> None:
+    """Remove local-auth secrets and token rows for a user (caller commits)."""
+    key = int(user_id)
+    db = get_db()
+    db.execute("DELETE FROM local_credentials WHERE user_id = ?", (key,))
+    db.execute("DELETE FROM email_tokens WHERE user_id = ?", (key,))
 
 
 def get_or_create_user(
@@ -1073,7 +1429,7 @@ def get_or_create_user(
             ).fetchone()
             if created is None:  # pragma: no cover - defensive
                 raise RuntimeError("user was not created")
-            return dict(created)
+            return _merge_user_row(created) or dict(created)
         except sqlite3.IntegrityError:
             db.rollback()
             if attempt == 1:

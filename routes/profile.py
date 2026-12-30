@@ -16,6 +16,13 @@ from flask import (
 )
 
 from db import get_db, get_user_by_id, update_user
+from extensions import limiter
+from services import accounts
+from services.passwords import (
+    hash_password,
+    validate_password,
+    verify_password,
+)
 from services.profile import (
     AvatarError,
     MAX_LOW_CONFIDENCE,
@@ -35,6 +42,7 @@ _MAX_NAME_LENGTH = 100
 
 _NOTICE_MAP = {
     "saved": "Profile updated.",
+    "password_changed": "Password changed. Other sessions have been signed out.",
     "avatar_saved": "Profile photo updated.",
     "avatar_removed": "Profile photo removed.",
 }
@@ -202,6 +210,58 @@ def upload_avatar():
         remove_avatar(current_app.config["DATA_DIR"], old)
     update_user(row["id"], avatar_filename=filename)
     return redirect(url_for("profile.profile_page", avatar_saved=1))
+
+
+@bp.post("/profile/password")
+@limiter.limit("10 per hour", methods=["POST"])
+def change_password():
+    """Change the password for a local email/password account."""
+    row = _row()
+    if not row.get("has_local_password"):
+        return _fail(
+            row,
+            "password",
+            {
+                "password": (
+                    "This account signs in with Google. Change your password "
+                    "in your Google Account."
+                )
+            },
+            400,
+        )
+
+    current_password = request.form.get("current_password") or ""
+    new_password = request.form.get("new_password") or ""
+    confirm_password = request.form.get("confirm_password")
+    errors: dict[str, str] = {}
+    if not verify_password(row.get("password_hash") or "", current_password):
+        errors["current_password"] = "Current password is incorrect."
+    policy_error = validate_password(
+        new_password, email=row.get("email"), name=row.get("name")
+    )
+    if policy_error:
+        errors["new_password"] = policy_error
+    if confirm_password != new_password:
+        errors["confirm_password"] = "Passwords do not match."
+    if (
+        not policy_error
+        and "current_password" not in errors
+        and verify_password(row.get("password_hash") or "", new_password)
+    ):
+        errors["new_password"] = "Choose a password different from your current one."
+    if errors:
+        return _fail(row, "password", errors, 400)
+
+    new_version = int(row.get("auth_version") or 1) + 1
+    accounts.update_user(
+        row["id"],
+        password_hash=hash_password(new_password),
+        auth_version=new_version,
+    )
+    accounts.clear_login_failures(row["email"])
+    # Keep this session signed in while invalidating other sessions.
+    session["auth_version"] = new_version
+    return redirect(url_for("profile.profile_page", password_changed=1))
 
 
 @bp.post("/profile/avatar/delete")
