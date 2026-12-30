@@ -8229,7 +8229,7 @@ body {
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
-  width: min(880px, 100%);
+  width: 100%;
 }
 
 .profile-card {
