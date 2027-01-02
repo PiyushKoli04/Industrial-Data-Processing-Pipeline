@@ -1,0 +1,6 @@
+opencv-python>=4.8
+numpy>=1.24
+flask>=3.0
+pypdfium2>=4.30        # PDF page rendering (no external tools like Poppler needed)
+# Optional, only to generate the PDF test fixtures in test_pipeline.py:
+# reportlab
